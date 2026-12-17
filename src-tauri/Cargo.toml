@@ -1,0 +1,45 @@
+[package]
+name = "skein-gui"
+version = "0.4.9"
+edition = "2021"
+description = "skein: desktop SSH client (the Tauri app)"
+publish = false
+
+[lib]
+name = "skein_gui_lib"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# macos-private-api: a transparent window on macOS, for the material (theme-kit §4d)
+tauri = { version = "2", features = ["macos-private-api"] }
+# The FTP keep-alive's timer (SKEIN-41: a NOOP every 30 s); the version tauri already uses.
+tokio = { version = "1", features = ["time"] }
+# Copy and paste for Ctrl+Shift+C/V on Linux (WebKitGTK may refuse navigator.clipboard)
+tauri-plugin-clipboard-manager = "2"
+# The Open panel for Import… (theme-kit TK5), attached to the settings window as Kairo's.
+tauri-plugin-dialog = "2"
+# Each window's size and place across restarts (SKEIN-10), as Kairo (oculus windows.rs).
+tauri-plugin-window-state = "2"
+# Notices (SKEIN-27): an OS notification when a background tab's command ends.
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The installed fonts for Settings › Appearance › Fonts (WebKit cannot list them): pure Rust
+fontdb = "0.23"
+# The version fontdb uses (no new crate): checks a face can draw text (scan in appearance.rs).
+ttf-parser = "0.25"
+
+# Our core library
+skein = { path = ".." }
+
+# The macOS material behind the window (theme-kit §4d), as Kairo
+[target.'cfg(target_os = "macos")'.dependencies]
+window-vibrancy = "0.5"
+# The Dock icon's menu (SKEIN-19, dock.rs): Tauri has no API for it. The versions tao already uses.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSError", "NSGeometry", "NSObject", "NSOperation", "NSURL", "NSDictionary"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFilePromiseProvider", "NSGraphics", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSView", "NSWindow", "NSWorkspace"] }
+# The drag out of the Files panel (SKEIN-42): the file promise's completion handler.
+block2 = "0.6"

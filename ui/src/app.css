@@ -1,0 +1,79 @@
+/* Skein's own tokens. The interface tokens (surfaces, text, borders, the accent, the focus ring)
+   are the family's: theme-kit's interface.css gives the first frame, and applyInterface /
+   applyAccent (lib/interface.svelte.ts) then set them inline (theme-kit DESIGN §4b). Kept here:
+   colour with a meaning (group marks, REC), the window buttons Skein draws on Linux, and the
+   terminal's font. The terminal's own colours are per host (theme.ts). */
+:root {
+  --chrome-idle: #4a4a4a;    /* window buttons drawn in place of the system's */
+
+  /* Meaning */
+  --group-prod: #ef6b6b;
+  --group-staging: #e0a84e;
+  --group-local: #6b6b6b;
+  --rec: #ef8f8f;
+
+  --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  /* --titlebar-height (30) and --bar-height (26, every bar but the title bar) are theme-kit's
+     (STYLE.md, Bars; owner, 2026-12-13). */
+}
+
+/* Light: meaning colours are darkened to keep contrast. data-theme is set by applyInterface;
+   the media query covers the first frame before it runs. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    --chrome-idle: #b8b8b8;
+    --group-prod: #c43c3c;
+    --group-staging: #9a6a10;
+    --group-local: #8a8a8a;
+    --rec: #c43c3c;
+  }
+}
+:root[data-theme='light'] {
+  --chrome-idle: #b8b8b8;
+  --group-prod: #c43c3c;
+  --group-staging: #9a6a10;
+  --group-local: #8a8a8a;
+  --rec: #c43c3c;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+/* The window ground: solid, or transparent while the macOS material shows through (§4b). Each
+   region then paints one surface of its own. */
+body {
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-system);
+  font-size: 13px;            /* the family's body size (T15) */
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  /* Native controls take Skein's accent, not the system one (checkbox, radio, range and select
+     are drawn: theme-kit's controls.css). */
+  accent-color: var(--accent);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* A checkbox inside its label keeps a gap before the text (controls.css draws it with no margin). */
+:root label > input[type='checkbox'] {
+  margin-right: 4px;
+}

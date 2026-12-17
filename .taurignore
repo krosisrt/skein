@@ -1,0 +1,12 @@
+# Paths `tauri dev` must not watch: the UI hot-reloads through Vite; only Rust changes
+# need the app rebuilt (as Oculus).
+/ui/
+/target/
+/docs/
+/tests/
+/.claude/
+/*.md
+/*.py
+/*.sh
+/package.json
+.DS_Store

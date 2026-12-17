@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the bundle's Info.plist by Tauri. macOS charges what the shells and ssh started
+     by skein do to skein itself, as it does for Terminal: these strings explain its prompts. -->
+<plist version="1.0">
+<dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Skein connects to SSH servers on your local network.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>A shell or command running in a Skein tab wants to read your Documents folder (often a shell startup file or a tool's config).</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>A shell or command running in a Skein tab wants to read your Desktop folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>A shell or command running in a Skein tab wants to read your Downloads folder.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>A shell or command running in a Skein tab wants to read a removable volume.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>A shell or command running in a Skein tab wants to read a network volume.</string>
+</dict>
+</plist>

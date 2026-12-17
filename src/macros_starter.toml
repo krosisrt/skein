@@ -1,0 +1,72 @@
+# Skein's starter macros (SKEIN-35, docs/macros/STARTER.md; the owner chose them on 2026-12-13).
+# Offered in Settings › Macros › Starter macros: nothing is added unless the user picks it, none
+# goes on the bar or gets keys, and one the user deletes never comes back by itself.
+# None passes -f or -y: Docker and apt ask before they remove or install anything.
+# Docker's own `{{.Name}}` format strings are not used: Skein reads `{{…}}` as its placeholders.
+
+# ----- Every terminal: this computer and ssh sessions -----
+
+[[macro]]
+name = "docker-prune-images"
+steps = [{ send = "docker system df; docker image prune -a\r" }]
+
+[[macro]]
+name = "docker-prune"
+steps = [{ send = "docker system prune\r" }]
+
+[[macro]]
+name = "compose-update"
+steps = [{ send = "docker compose pull && docker compose up -d --remove-orphans\r" }]
+
+[[macro]]
+name = "compose-logs"
+steps = [{ send = "docker compose logs -f --tail=200\r" }]
+
+[[macro]]
+name = "docker-shell"
+steps = [{ send = "docker exec -it {{ask:Container}} sh\r" }]
+
+[[macro]]
+name = "disk"
+steps = [{ send = "df -h; du -xh -d 1 . 2>/dev/null | sort -h | tail -15\r" }]
+
+[[macro]]
+name = "git-sync"
+steps = [{ send = "git fetch --all --prune && git status -sb\r" }]
+
+# ----- ssh sessions (Linux servers) -----
+
+[[macro]]
+name = "tmux"
+where = "remote"
+steps = [{ send = "tmux new -A -s main\r" }]
+
+[[macro]]
+name = "failed-units"
+where = "remote"
+steps = [{ send = "systemctl --failed\r" }]
+
+[[macro]]
+name = "errors"
+where = "remote"
+steps = [{ send = "journalctl -p err -b --no-pager -n 50\r" }]
+
+[[macro]]
+name = "follow-service"
+where = "remote"
+steps = [{ send = "journalctl -fu {{ask:Service}}\r" }]
+
+[[macro]]
+name = "ports"
+where = "remote"
+steps = [{ send = "sudo ss -tulpn\r" }]
+
+[[macro]]
+name = "top"
+where = "remote"
+steps = [{ send = "ps -eo pid,user,%cpu,%mem,etime,cmd --sort=-%cpu | head -15\r" }]
+
+[[macro]]
+name = "apt-upgrade"
+where = "remote"
+steps = [{ send = "sudo apt update && sudo apt upgrade\r" }]

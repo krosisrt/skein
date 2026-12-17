@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Skein's app icon, the master (owner's choice 2026-11-24: "prompt thread", Midnight background
+     and chevron, the gold thread of the Aubergine variant). macOS grid: an 824 px rounded square
+     in a 1024 px canvas. scripts/icons.sh renders the PNG and ICNS files from it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2a33"/>
+      <stop offset="1" stop-color="#10161c"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M288 364 L436 512 L288 660" stroke="#e6e9ee" stroke-width="56"/>
+    <path d="M500 660 C560 660 574 604 630 604 C686 604 700 660 756 660" stroke="#f2c14e" stroke-width="44"/>
+  </g>
+</svg>

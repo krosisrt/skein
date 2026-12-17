@@ -1,0 +1,144 @@
+# skein's built-in highlight rule sets (DESIGN §7). Patterns are JavaScript regexes; a leading
+# (?i), (?m) or (?s) sets that flag. The first rule wins where matches overlap. A set of the
+# same name in the user's highlight.toml replaces the built-in one. Colours name a slot of the
+# terminal's palette (red, bright_black, foreground…), so they follow the host's theme.
+
+# ----- base: errors, warnings, addresses, ids, times, URLs, paths -----
+
+[[set.base.rule]]
+name = "error"
+pattern = '(?i)\b(error|errors|fatal|panic|failed|failure|denied|refused|critical|emerg)\b'
+style = { fg = "red", bold = true }
+
+[[set.base.rule]]
+name = "warning"
+pattern = '(?i)\b(warn|warning|warnings|deprecated)\b'
+style = { fg = "yellow" }
+
+[[set.base.rule]]
+name = "url"
+pattern = '''\bhttps?://[^\s"'<>]+'''
+style = { fg = "blue", underline = true }
+
+[[set.base.rule]]
+name = "uuid"
+pattern = '\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b'
+style = { fg = "magenta" }
+
+[[set.base.rule]]
+name = "timestamp"
+pattern = '\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d{2}:\d{2}:\d{2}\b'
+style = { fg = "bright_black" }
+
+[[set.base.rule]]
+name = "ipv4"
+pattern = '\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:/\d{1,2})?\b'
+style = { fg = "cyan" }
+
+[[set.base.rule]]
+name = "ipv6"
+pattern = '(?<![\w:.])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{0,4}::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{0,4})(?:/\d{1,3})?(?![\w:])'
+style = { fg = "cyan" }
+
+[[set.base.rule]]
+name = "path"
+pattern = '(?<![\w./~-])(?:~|\.{1,2})?/[\w.@+-]+(?:/[\w.@+-]+)*/?'
+style = { fg = "green" }
+
+# ----- syslog / journalctl -----
+
+[[set.syslog.rule]]
+name = "auth failure"
+pattern = '(?i)\b(authentication failure|invalid user|failed password|connection closed by authenticating user)\b'
+style = { fg = "red", bold = true }
+
+[[set.syslog.rule]]
+name = "process[pid]"
+pattern = '\b[\w.@-]+\[\d+\](?=:)'
+style = { fg = "magenta" }
+
+[[set.syslog.rule]]
+name = "kernel"
+pattern = '\bkernel:'
+style = { fg = "yellow" }
+
+[[set.syslog.rule]]
+name = "unit state"
+pattern = '\b(Started|Stopped|Starting|Stopping|Reached target|Finished)\b'
+style = { fg = "bright_black" }
+
+# ----- HTTP status codes (after "HTTP/1.1" or in an access log's request) -----
+
+[[set.http.rule]]
+name = "5xx"
+pattern = '(?<=HTTP/[\d.]+"? )5\d\d\b'
+style = { fg = "red", bold = true }
+
+[[set.http.rule]]
+name = "4xx"
+pattern = '(?<=HTTP/[\d.]+"? )4\d\d\b'
+style = { fg = "yellow" }
+
+[[set.http.rule]]
+name = "3xx"
+pattern = '(?<=HTTP/[\d.]+"? )3\d\d\b'
+style = { fg = "cyan" }
+
+[[set.http.rule]]
+name = "2xx"
+pattern = '(?<=HTTP/[\d.]+"? )2\d\d\b'
+style = { fg = "green" }
+
+[[set.http.rule]]
+name = "method"
+pattern = '\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b(?= /| https?:)'
+style = { fg = "magenta" }
+
+# ----- Kubernetes (kubectl get, describe, events) -----
+
+[[set.kubernetes.rule]]
+name = "failing"
+pattern = '\b(CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError|OOMKilled|Evicted|Error|Failed|NotReady|BackOff)\b'
+style = { fg = "red", bold = true }
+
+[[set.kubernetes.rule]]
+name = "waiting"
+pattern = '\b(Pending|Terminating|ContainerCreating|PodInitializing|Unknown|SchedulingDisabled)\b'
+style = { fg = "yellow" }
+
+[[set.kubernetes.rule]]
+name = "healthy"
+pattern = '\b(Running|Completed|Ready|Succeeded|Bound|Active)\b'
+style = { fg = "green" }
+
+[[set.kubernetes.rule]]
+name = "restarts"
+pattern = '\(\d+[smhd] ago\)'
+style = { fg = "yellow" }
+
+# ----- Postgres (server log, psql) -----
+
+[[set.postgres.rule]]
+name = "error"
+pattern = '\b(ERROR|FATAL|PANIC):'
+style = { fg = "red", bold = true }
+
+[[set.postgres.rule]]
+name = "warning"
+pattern = '\bWARNING:'
+style = { fg = "yellow" }
+
+[[set.postgres.rule]]
+name = "detail"
+pattern = '\b(LOG|NOTICE|INFO|DETAIL|HINT|STATEMENT|CONTEXT):'
+style = { fg = "bright_black" }
+
+[[set.postgres.rule]]
+name = "duration"
+pattern = '\bduration: \d+(?:\.\d+)? ms\b'
+style = { fg = "magenta" }
+
+[[set.postgres.rule]]
+name = "psql prompt"
+pattern = '^[\w-]+=[#>]'
+style = { fg = "green", bold = true }

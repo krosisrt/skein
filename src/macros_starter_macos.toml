@@ -1,0 +1,16 @@
+# Skein's starter macros for this Mac's own shells (SKEIN-35): offered on macOS only.
+
+[[macro]]
+name = "brew-upgrade"
+where = "local"
+steps = [{ send = "brew update && brew upgrade && brew cleanup\r" }]
+
+[[macro]]
+name = "ports-mac"
+where = "local"
+steps = [{ send = "lsof -nP -iTCP -sTCP:LISTEN\r" }]
+
+[[macro]]
+name = "flush-dns"
+where = "local"
+steps = [{ send = "sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder\r" }]

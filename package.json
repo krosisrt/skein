@@ -1,0 +1,9 @@
+{
+  "name": "skein",
+  "private": true,
+  "scripts": {
+    "dev":   "./ui/node_modules/.bin/tauri dev",
+    "build": "./ui/node_modules/.bin/tauri build",
+    "tauri": "./ui/node_modules/.bin/tauri"
+  }
+}

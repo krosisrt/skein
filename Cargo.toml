@@ -1,0 +1,70 @@
+[workspace]
+members = [".", "src-tauri"]
+resolver = "2"
+
+[package]
+name = "skein"
+version = "0.4.9"
+edition = "2021"
+description = "skein core: ssh config, PTY sessions, logging, settings, rules, secrets, macros (no Tauri)"
+publish = false
+
+[lib]
+name = "skein"
+path = "src/lib.rs"
+
+[dependencies]
+# Sessions in a pseudo-terminal (D2): the system ssh or the login shell
+portable-pty = "0.9"
+# Terminal escape parsing for the text log (DESIGN §10)
+vte = "0.15"
+# Cell widths (wide CJK and emoji, combining marks) for the text log's screen model
+unicode-width = "0.2"
+# Timestamps: file names, log header, per-line stamps
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The control socket checks its folder belongs to us (geteuid); already in the tree
+libc = "0.2"
+# Platform data dir (logs)
+dirs = "6"
+# ssh config: Include globs, watching the files (DESIGN §4)
+glob = "0.3"
+notify-debouncer-mini = "0.7"
+# skein's own settings (DESIGN §6): read in file order, written keeping comments
+toml = { version = "1", features = ["preserve_order"] }
+toml_edit = "0.25"
+# Secrets in the OS keychain (D8, DESIGN §8): macOS Keychain; the Secret Service over a pure-Rust
+# D-Bus (zbus) on Linux, so no system D-Bus library is needed
+keyring = { version = "3.6", features = ["apple-native", "async-secret-service", "async-io", "crypto-rust"] }
+# SFTP (SKEIN-24, docs/sftp/PLAN.md): the protocol over the system ssh's sftp subsystem (D2: the
+# user's config, agents and logins as for the tabs); tokio for its client and the ssh process.
+russh-sftp = "4"
+tokio = { version = "1", features = ["process", "io-util", "rt", "sync", "time", "fs", "net"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
+# FTP / FTPS file hosts (SKEIN-41, docs/ftp/PROPOSAL.md): the protocol inside Skein (the ssh config
+# cannot describe it), async on tokio, TLS through rustls (ring); certificates pinned by Skein.
+suppaftp = { version = "13.1", default-features = false, features = ["tokio-rustls-ring", "deprecated"] }
+# FTPS certificates (SKEIN-41): rustls with the ring provider named in the code (test builds also
+# carry aws-lc-rs, through libunftp), the system's trusted authorities, and the SHA-256
+# fingerprint of a certificate the user trusted (pinned).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-native-certs = "0.8"
+ring = "0.17"
+
+[dev-dependencies]
+tempfile = "3"
+# An FTP / FTPS server inside the tests (SKEIN-41): no server to install for CI.
+libunftp = "0.27"
+unftp-sbe-fs = "0.4"
+unftp-core = "0.1"
+async-trait = "0.1"
+# A self-signed certificate for the FTPS tests.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
