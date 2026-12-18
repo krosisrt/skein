@@ -12,6 +12,8 @@
   import Icon from './Icon.svelte';
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { MORE_COLOURS } from '@krosis/theme-kit';
+  import { ColourSwatch } from '@krosis/theme-kit/svelte';
   import { compilePattern, compileRules, isColour, matchLine, resolveColour, type Rule, type RuleSet } from './highlight';
   import { darkTheme } from './theme';
   import { confirmAction } from './dialog';
@@ -19,6 +21,13 @@
   import { SOUNDS, playSound, unlockSound } from './sound';
 
   const palette = darkTheme as Record<string, unknown>;
+  /** The colours a rule may name, which follow the host's scheme (SKEIN-56): the picker's
+   *  Terminal row, shown in the preview theme's colours. */
+  const TERMINAL = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']
+    .flatMap((c) => [c, `bright_${c}`])
+    .sort((a, b) => Number(a.startsWith('bright_')) - Number(b.startsWith('bright_')))
+    .concat(['foreground', 'background'])
+    .map((name) => ({ name, hex: resolveColour(name, palette) ?? '#808080' }));
 
   /** The current tab's last lines; from the main window, so it may take a moment. */
   let { recent }: { recent: () => Promise<string[]> } = $props();
@@ -323,11 +332,18 @@
                   <option value="line">colour the line</option>
                 </select>
                 {#each ['fg', 'bg'] as const as k (k)}
-                  <label class="colour">
+                  <span class="colour">
                     {k === 'fg' ? 'text' : 'background'}
-                    <input type="color" value={resolveColour(r.style?.[k], palette) ?? (k === 'fg' ? '#d8dce4' : '#14161a')} oninput={(e) => setStyle(r, k, e.currentTarget.value)} />
-                    <input class="hex" value={r.style?.[k] ?? ''} placeholder="none" oninput={(e) => setStyle(r, k, e.currentTarget.value)} aria-label="{k} colour" />
-                  </label>
+                    <ColourSwatch
+                      label={k === 'fg' ? 'Text colour' : 'Background colour'}
+                      value={r.style?.[k] ?? null}
+                      more={MORE_COLOURS}
+                      terminal={TERMINAL}
+                      defaultLabel="None"
+                      defaultNote={k === 'fg' ? "the terminal's own text colour" : 'no background'}
+                      onchange={(v) => setStyle(r, k, v ?? '')}
+                    />
+                  </span>
                 {/each}
                 {#each ['underline', 'dim', 'bold', 'italic'] as const as f (f)}
                   <label><input type="checkbox" checked={!!r.style?.[f]} onchange={(e) => setFlag(r, f, e.currentTarget.checked)} /> {f}</label>
@@ -398,7 +414,7 @@
         {/each}
       </ol>
       <p class="hint">
-        JavaScript regex; a leading <code>(?i)</code> ignores case. A colour is <code>#rrggbb</code> or a palette name
+        JavaScript regex; a leading <code>(?i)</code> ignores case. A colour comes from the family's set, or is a terminal colour
         (<code>red</code>, <code>bright_black</code>, <code>foreground</code>…) that follows the host's theme. The first rule wins where matches overlap. The terminal
         draws colours and underline (no underline in full-screen apps: xterm.js hides decoration elements on the alternate
         screen); bold and italic show here only (xterm.js decorations cannot draw them).
@@ -605,14 +621,11 @@
     font-size: 11px;
     color: var(--text-tertiary);
   }
-  .style label {
+  .style label,
+  .style .colour {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-  }
-  .hex {
-    width: 108px;
-    font-family: var(--font-mono);
   }
   .tag {
     font-size: 10px;

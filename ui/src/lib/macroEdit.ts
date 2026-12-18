@@ -150,7 +150,7 @@ export function whereText(groups: string[] = [], hosts: string[] = [], place: Pl
 }
 
 /** What is wrong with an alias as typed, or undefined: the rules of Settings › Macros › Aliases
- *  and of the Snippets panel's Add (SKEIN-49). */
+ *  and of the macro list's Add (SKEIN-49). */
 export function aliasProblem(name: string, expansion: string): string | undefined {
   if (!name || /\s/.test(name) || name.startsWith('\\')) return 'One word, not starting with \\.';
   if (!expansion.trim()) return 'What does it expand to?';

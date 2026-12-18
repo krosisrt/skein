@@ -10,6 +10,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { SettingRow, SettingsSection } from '@krosis/theme-kit/svelte';
   import { flashSaved } from '$lib/saved.svelte';
+  import { platform } from '$lib/platform';
 
   interface Resolved {
     key: string;
@@ -18,6 +19,10 @@
 
   let values = $state<Record<string, unknown>>({});
   let error = $state('');
+  /** Look for a new version at launch and once a day (SKEIN-57; `[app] check_updates`, on unless
+   *  it says false). macOS only: the only release that carries an update. */
+  const updatesHere = platform(navigator.userAgent) === 'mac';
+  let checkUpdates = $state(true);
 
   /** Where Download saves (SKEIN-43): a chosen folder, or the system's Downloads. */
   interface DownloadDir {
@@ -31,8 +36,9 @@
 
   async function load() {
     try {
-      const v = await invoke<{ defaults: Resolved[] }>('appearance_settings');
+      const v = await invoke<{ defaults: Resolved[]; app?: { check_updates?: boolean | null } }>('appearance_settings');
       values = Object.fromEntries(v.defaults.map((r) => [r.key, r.value]));
+      checkUpdates = v.app?.check_updates !== false;
       downloads = await invoke<DownloadDir>('files_download_dir');
       error = '';
     } catch (e) {
@@ -64,6 +70,17 @@
     const un = listen('hosts-changed', () => void load());
     return () => void un.then((f) => f());
   });
+
+  async function setCheckUpdates(on: boolean) {
+    checkUpdates = on;
+    try {
+      await invoke('app_setting_set', { key: 'check_updates', value: on ? null : 'false' });
+      flashSaved();
+      error = '';
+    } catch (e) {
+      error = String(e);
+    }
+  }
 
   async function set(key: string, value: unknown) {
     values[key] = value;
@@ -185,6 +202,14 @@
       <input id="g-folder-setup" type="checkbox" checked={values.folder_setup === true} onchange={(e) => void set('folder_setup', e.currentTarget.checked)} />
     </SettingRow>
   </SettingsSection>
+
+  {#if updatesHere}
+    <SettingsSection title="Updates">
+      <SettingRow label="Check for updates automatically" for="g-updates" hint="After Skein starts and then once a day; a new version shows in the title bar. Skein › Check for Updates… asks at any time.">
+        <input id="g-updates" type="checkbox" checked={checkUpdates} onchange={(e) => void setCheckUpdates(e.currentTarget.checked)} />
+      </SettingRow>
+    </SettingsSection>
+  {/if}
 
   <p class="hint">
     Sessions and notices: every host gets these unless its group or its own settings say otherwise (Host settings, or <code>[group."…"]</code> and

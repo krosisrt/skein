@@ -17,6 +17,7 @@ mod prompts;
 mod sessions;
 mod sshwrite;
 mod tunnels;
+mod updates;
 mod windows;
 
 use sessions::Sessions;
@@ -128,16 +129,26 @@ pub fn run() {
         .manage(control::Control::default())
         .manage(tunnels::Tunnels::default())
         .manage(files::Files::default())
-        // File › New Window (⌘N) and, later, the Dock's (SKEIN-19).
+        .manage(updates::Updates::default())
+        // File › New Window (⌘N) and, later, the Dock's (SKEIN-19); Skein › Check for Updates…
+        // (SKEIN-57).
         .on_menu_event(|app, event| {
-            if event.id().as_ref() == menu::NEW_WINDOW {
+            let id = event.id().as_ref();
+            if id == menu::NEW_WINDOW {
                 let _ = windows::window_new(app.clone(), None);
+            }
+            #[cfg(target_os = "macos")]
+            if id == menu::CHECK_UPDATES {
+                windows::check_updates(app);
             }
         })
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
+        // New versions from the GitHub releases (updates.rs, SKEIN-57); its settings are in
+        // tauri.conf.json.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
                 .on_navigation(|_webview, url| is_app_url(url))
@@ -163,6 +174,10 @@ pub fn run() {
             prompts::start(app.handle());
             // `skein list` / `skein run` from other apps (SKEIN-2).
             control::start(app.handle());
+            // A new version, looked for after launch and once a day (SKEIN-57; macOS: the only
+            // release with an update archive).
+            #[cfg(target_os = "macos")]
+            updates::start_background_checks(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -234,6 +249,9 @@ pub fn run() {
             windows::window_sessions,
             windows::quit_confirm,
             windows::quit_cancel,
+            updates::update_check,
+            updates::update_install,
+            updates::update_restart,
             macrofiles::macros_list,
             macrofiles::macro_save,
             macrofiles::macro_delete,
@@ -288,6 +306,11 @@ pub fn run() {
                     // Tunnels end with Skein (owner, 2026-12-13, SKEIN-23).
                     app.state::<tunnels::Tunnels>().shutdown_all();
                     app.state::<files::Files>().shutdown_all(app);
+                    // Install and Restart (SKEIN-57): the new version starts, in front.
+                    #[cfg(target_os = "macos")]
+                    if app.state::<Windows>().restarting() {
+                        windows::relaunch(app);
+                    }
                 }
                 _ => {}
             }

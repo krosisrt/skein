@@ -23,6 +23,9 @@ pub struct WindowInit {
     /// A tab to open there (Copy to New Window; Move to New Window: a session handed over). The
     /// page defines its shape; it passes through here untouched.
     pub adopt: Option<serde_json::Value>,
+    /// Run Check for Updates once the page has loaded (SKEIN-57): the menu item was chosen with no
+    /// terminal window open, and an event sent now would find no page.
+    pub check_updates: bool,
 }
 
 pub struct Windows {
@@ -37,6 +40,8 @@ pub struct Windows {
     live: Mutex<HashMap<String, Vec<String>>>,
     /// The window showing Quit's question, while it does.
     asking: Mutex<Option<String>>,
+    /// This quit is a restart into an update just installed (`request_restart`, SKEIN-57).
+    restart: AtomicBool,
     /// `windows.json`; None without a config folder (the windows are then not kept).
     path: Option<PathBuf>,
 }
@@ -59,12 +64,19 @@ impl Windows {
             quitting: AtomicBool::new(false),
             live: Mutex::default(),
             asking: Mutex::default(),
+            restart: AtomicBool::new(false),
             path,
         }
     }
 
     pub fn labels(&self) -> Vec<String> {
         self.labels.lock().unwrap().clone()
+    }
+
+    /// The app is exiting to restart into an update (SKEIN-57).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn restarting(&self) -> bool {
+        self.restart.load(Ordering::SeqCst) && self.quitting.load(Ordering::SeqCst)
     }
 
     fn update(&self, f: impl FnOnce(&mut Vec<String>)) {
@@ -114,7 +126,30 @@ pub fn current(app: &AppHandle) -> Option<WebviewWindow> {
 /// Opens a new terminal window (with a tab to adopt, or a new local shell).
 pub fn open_new(app: &AppHandle, adopt: Option<serde_json::Value>) -> tauri::Result<WebviewWindow> {
     let label = next_label(|l| app.get_webview_window(l).is_some());
-    build(app, &label, WindowInit { fresh: true, adopt })
+    build(app, &label, WindowInit { fresh: true, adopt, ..Default::default() })
+}
+
+/// Skein › Check for Updates… (SKEIN-57): the window in use shows the check and its answer; with
+/// none open (only Settings, say), a new one opens and checks once its page has loaded.
+#[cfg(target_os = "macos")]
+pub fn check_updates(app: &AppHandle) {
+    match current(app) {
+        Some(w) => {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+            let _ = app.emit_to(w.label(), "menu-check-updates", ());
+        }
+        None => {
+            let label = next_label(|l| app.get_webview_window(l).is_some());
+            let init = WindowInit { fresh: true, check_updates: true, ..Default::default() };
+            match build(app, &label, init) {
+                Ok(w) => {
+                    let _ = w.set_focus();
+                }
+                Err(e) => eprintln!("skein: could not open a window: {e}"),
+            }
+        }
+    }
 }
 
 /// Creates the terminal window `label`. One bar at the top holds the title and the toolbar
@@ -261,9 +296,9 @@ fn quit_question(labels: &[String], live: &HashMap<String, Vec<String>>) -> Opti
 }
 
 /// Quit was asked for: true when the app may quit now. Otherwise the current window asks
-/// (`quit-requested`, with the terminals' titles) and its page answers `quit_confirm` or
-/// `quit_cancel`; asked again meanwhile, that window comes forward again.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// (`quit-requested`, with the terminals' titles; `restart-requested` for a restart into an
+/// update) and its page answers `quit_confirm` or `quit_cancel`; asked again meanwhile, that
+/// window comes forward again.
 pub fn request_quit(app: &AppHandle) -> bool {
     let windows = app.state::<Windows>();
     if windows.quitting.load(Ordering::SeqCst) {
@@ -289,7 +324,8 @@ pub fn request_quit(app: &AppHandle) -> bool {
     let _ = window.unminimize();
     let _ = window.set_focus();
     if ask {
-        if app.emit_to(window.label(), "quit-requested", titles).is_err() {
+        let event = if windows.restart.load(Ordering::SeqCst) { "restart-requested" } else { "quit-requested" };
+        if app.emit_to(window.label(), event, titles).is_err() {
             windows.quitting.store(true, Ordering::SeqCst);
             return true;
         }
@@ -298,19 +334,83 @@ pub fn request_quit(app: &AppHandle) -> bool {
     false
 }
 
-/// The question was answered Quit: end every session and exit.
+/// Restart into an update just installed (updates.rs, SKEIN-57): asked as Quit asks, once for
+/// every window's connected terminals; with nothing to ask, or once the answer is yes, the new
+/// version starts. Cancelled, every window hears `restart-cancelled`.
+pub fn request_restart(app: &AppHandle) {
+    app.state::<Windows>().restart.store(true, Ordering::SeqCst);
+    if request_quit(app) {
+        restart_now(app);
+    }
+}
+
+/// Exits, and the exit starts the app again: the exit events run first (the sessions' logs are
+/// finished, the window-state plugin saves). macOS: `relaunch`, from lib.rs's RunEvent::Exit.
+fn restart_now(app: &AppHandle) {
+    app.state::<Windows>().quitting.store(true, Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
+    app.exit(0);
+    #[cfg(not(target_os = "macos"))]
+    app.request_restart();
+}
+
+/// macOS: start Skein again, in front, as this one exits to restart into an update (SKEIN-57).
+/// Tauri's own restart (2.12.7) runs `open -n -g`, which left the new Skein behind the other apps
+/// (the Mac test, 2026-12-18), although the user had just chosen Install and Restart. `open`
+/// passes this process's environment and arguments on. Not in a bundle (a dev build): Tauri's.
+#[cfg(target_os = "macos")]
+pub fn relaunch(app: &AppHandle) {
+    if let Some(bundle) = std::env::current_exe().ok().and_then(|exe| app_bundle(&exe)) {
+        let started = std::process::Command::new("/usr/bin/open")
+            .arg("-n")
+            .arg(&bundle)
+            .arg("--args")
+            .args(std::env::args_os().skip(1))
+            .stdin(std::process::Stdio::null())
+            .output();
+        match started {
+            Ok(o) if o.status.success() => return,
+            Ok(o) => eprintln!("skein: could not start again: {}", String::from_utf8_lossy(&o.stderr).trim()),
+            Err(e) => eprintln!("skein: could not start again: {e}"),
+        }
+    }
+    tauri::process::restart(&app.env());
+}
+
+/// The `….app` that holds the binary `exe` (`….app/Contents/MacOS/<binary>`); None outside one.
+#[cfg(any(target_os = "macos", test))]
+fn app_bundle(exe: &std::path::Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    if macos.file_name()? != "MacOS" || contents.file_name()? != "Contents" {
+        return None;
+    }
+    contents.parent().map(std::path::Path::to_path_buf)
+}
+
+/// The question was answered Quit (or Restart): end every session and exit, or restart into the
+/// update just installed.
 #[tauri::command]
 pub fn quit_confirm(app: AppHandle) {
     let windows = app.state::<Windows>();
     *windows.asking.lock().unwrap() = None;
+    if windows.restart.load(Ordering::SeqCst) {
+        restart_now(&app);
+        return;
+    }
     windows.quitting.store(true, Ordering::SeqCst);
     app.exit(0);
 }
 
-/// The question was answered Cancel: nothing quits.
+/// The question was answered Cancel: nothing quits. A restart into an update is put off: the
+/// update is installed already, and starts the next time Skein opens.
 #[tauri::command]
 pub fn quit_cancel(app: AppHandle) {
-    *app.state::<Windows>().asking.lock().unwrap() = None;
+    let windows = app.state::<Windows>();
+    *windows.asking.lock().unwrap() = None;
+    if windows.restart.swap(false, Ordering::SeqCst) {
+        let _ = app.emit("restart-cancelled", ());
+    }
 }
 
 // ---------- A tab dropped outside its window (Kairo's, the same family behaviour) ----------
@@ -431,6 +531,15 @@ mod tests {
         std::fs::write(&path, r#"["settings", "main-3", "main-3"]"#).unwrap();
         assert_eq!(Windows::load(Some(path)).labels(), vec!["main-3"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_bundle_of_the_running_binary() {
+        let b = |s: &str| app_bundle(std::path::Path::new(s)).map(|p| p.display().to_string());
+        assert_eq!(b("/Applications/Skein.app/Contents/MacOS/skein").as_deref(), Some("/Applications/Skein.app"));
+        assert_eq!(b("/tmp/x/Skein Test.app/Contents/MacOS/skein").as_deref(), Some("/tmp/x/Skein Test.app"));
+        assert_eq!(b("/home/me/skein/target/debug/skein"), None);
+        assert_eq!(b("skein"), None);
     }
 
     #[test]

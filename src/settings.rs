@@ -415,6 +415,10 @@ pub struct App {
     /// the default) or "label". A macro with no icon shows its label whatever this says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub macro_bar: Option<String>,
+    /// Look for a new version of Skein after launch and once a day (SKEIN-57, macOS; Settings ›
+    /// General › Updates). On unless this says `false`: a hosts.toml from before it checks too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_updates: Option<bool>,
 }
 
 /// What `[app] macro_bar` may say (SKEIN-39).
@@ -430,6 +434,11 @@ impl App {
     /// Whether the window is opaque (no material): the stored opacity is 100 or more.
     pub fn matte(&self) -> bool {
         self.window_opacity.unwrap_or(DEFAULT_WINDOW_OPACITY) >= 100
+    }
+
+    /// Whether the background update check may run (SKEIN-57): unless turned off.
+    pub fn checks_updates(&self) -> bool {
+        self.check_updates != Some(false)
     }
 }
 
@@ -934,6 +943,17 @@ pub fn rename_host(path: &Path, old: &str, new: &str) -> Result<(), String> {
 /// absolute path) or `macro_bar` (`MACRO_BARS`). The two numbers are written as integers.
 pub fn set_app_value(path: &Path, key: &str, value: Option<&str>) -> Result<(), String> {
     let mut number = None;
+    // `check_updates` is on unless it says false (SKEIN-57): "false" writes it, "true" or none
+    // removes it.
+    let value = if key == "check_updates" {
+        match value {
+            Some("false") => Some("false"),
+            None | Some("true") => None,
+            Some(v) => return Err(format!("check_updates {v:?}: true or false")),
+        }
+    } else {
+        value
+    };
     match (key, value) {
         ("window_opacity", Some(v)) => match v.parse::<u8>() {
             Ok(n) if n <= 100 && n % 5 == 0 => number = Some(i64::from(n)),
@@ -955,7 +975,7 @@ pub fn set_app_value(path: &Path, key: &str, value: Option<&str>) -> Result<(), 
             return Err(format!("download_dir {v:?} is not a folder's full path"))
         }
         ("macro_bar", Some(v)) if !MACRO_BARS.contains(&v) => return Err(format!("macro_bar {v:?}: icon, both or label")),
-        ("appearance" | "accent" | "title_bar" | "download_dir" | "macro_bar", _) => {}
+        ("appearance" | "accent" | "title_bar" | "download_dir" | "macro_bar" | "check_updates", _) => {}
         _ => return Err(format!("unknown app setting {key:?}")),
     }
     let text = match std::fs::read_to_string(path) {
@@ -966,6 +986,9 @@ pub fn set_app_value(path: &Path, key: &str, value: Option<&str>) -> Result<(), 
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
     let app = top_table(&mut doc, "app")?;
     match (value, number) {
+        (Some(_), _) if key == "check_updates" => {
+            app.insert(key, toml_edit::value(false));
+        }
         (Some(_), Some(n)) => {
             app.insert(key, toml_edit::value(n));
         }
@@ -1477,6 +1500,28 @@ palette = { 3 = "#000000", 300 = "#000000", 208 = "#ff8700" }
         assert_eq!(Settings::load(&p).unwrap().app.title_bar.as_deref(), Some("session"));
         assert!(set_app_value(&p, "title_bar", Some("everything")).is_err());
         set_app_value(&p, "title_bar", None).unwrap();
+        assert!(!p.exists());
+    }
+
+    #[test]
+    fn update_checks_are_on_unless_turned_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("hosts.toml");
+        // A hosts.toml from before the setting: on.
+        std::fs::write(&p, "[app]\naccent = \"#636e72\"\n").unwrap();
+        assert!(Settings::load(&p).unwrap().app.checks_updates());
+        assert!(App::default().checks_updates());
+        set_app_value(&p, "check_updates", Some("false")).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("check_updates = false"), "{text}");
+        assert!(!Settings::load(&p).unwrap().app.checks_updates());
+        assert!(set_app_value(&p, "check_updates", Some("daily")).is_err());
+        set_app_value(&p, "check_updates", Some("true")).unwrap();
+        assert!(Settings::load(&p).unwrap().app.checks_updates());
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("check_updates"));
+        set_app_value(&p, "check_updates", Some("false")).unwrap();
+        set_app_value(&p, "check_updates", None).unwrap();
+        set_app_value(&p, "accent", None).unwrap();
         assert!(!p.exists());
     }
 

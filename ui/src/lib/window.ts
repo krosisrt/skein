@@ -35,6 +35,8 @@ export type Adopt = { kind: 'copy'; session: CopiedSession } | MovedSession;
 export interface WindowInit {
   fresh?: boolean;
   adopt?: Adopt | null;
+  /** Check for Updates… chosen with no terminal window open: run it once loaded (SKEIN-57). */
+  check_updates?: boolean;
 }
 
 declare global {

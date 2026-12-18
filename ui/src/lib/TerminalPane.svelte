@@ -348,7 +348,8 @@
       reconnectMode = get('reconnect');
       noticesMode = typeof get('notices') === 'string' ? (get('notices') as string) : 'badge';
       watch.cfg = noticeConfig(get('notice_after_s'), get('notice_quiet_s'), get('prompt'));
-      if (typeof get('tab_color') === 'string') tab.color = get('tab_color') as string;
+      // The tab's mark follows the host's colour, a removed one too (it kept the old colour).
+      tab.color = typeof get('tab_color') === 'string' ? (get('tab_color') as string) : null;
       refit();
       const { sets } = await invoke<{ sets: RuleSet[] }>('rules_list');
       const rules = rulesFor(sets, get('highlight_sets'));
@@ -986,7 +987,7 @@
     if (m) void startMacro(m);
   }
 
-  /** The snippets panel's Type (⌥-click, SKEIN-30): the macro's text typed into this tab without
+  /** The macro list's Type (⌥-click, SKEIN-30): the macro's text typed into this tab without
    *  the final Enter, so the line can be changed before it runs. Only a macro of `send` steps
    *  without a secret. Returns why it was not typed, or null (typed, or the user cancelled an
    *  {{ask:…}}). */

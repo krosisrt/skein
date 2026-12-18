@@ -35,6 +35,7 @@
     tab,
     all,
     tunnels,
+    update = null,
     mode,
     onmenu,
     onfiles,
@@ -42,6 +43,8 @@
     tab: Tab | null;
     all: Tab[];
     tunnels: TunnelInfo[];
+    /** A new version the daily check found (SKEIN-57), until it is installed or put off. */
+    update?: string | null;
     mode: TitleMode;
     /** A piece was clicked: its menu opens under it. */
     onmenu: (kind: BarMenu, at: { x: number; y: number }) => void;
@@ -83,12 +86,18 @@
 
   const c = $derived(counts(all, tunnels));
   /** The chips' icons, Skein's names for Icon. */
-  type ChipIcon = 'unplug' | 'bell' | 'tunnel' | 'terminal';
-  /** Something needs you: a chip for each kind (`kind` is the BarMenu it opens). Otherwise a quiet
-   *  count, from two sessions on. */
+  type ChipIcon = 'unplug' | 'bell' | 'tunnel' | 'terminal' | 'update';
+  /** A new version of Skein (SKEIN-57, as Kairo's chip): accent; narrow, the version alone (a
+   *  number "1" would say nothing). It opens the update dialog. */
+  const updateChip = $derived<BarChip | null>(
+    update ? { kind: 'update', icon: 'update', tone: 'accent', full: `Update ${update}`, short: update, title: `Skein ${update} is available` } : null,
+  );
+  /** Something needs you: a chip for each kind (`kind` is the BarMenu it opens), the update's
+   *  after the window's own. Otherwise a quiet count, from two sessions on. */
   const chips = $derived.by(() => {
     const out: BarChip[] = [];
     if (c.problems === 0) {
+      if (updateChip) out.push(updateChip);
       if (c.sessions >= 2)
         out.push({ kind: 'sessions', icon: 'terminal', tone: 'quiet', full: `${c.sessions} sessions`, short: String(c.sessions), title: `${c.sessions} sessions in this window` });
       return out;
@@ -112,9 +121,13 @@
         count: problems.length,
       });
     }
+    if (updateChip) out.push(updateChip);
     return out;
   });
-  const right = $derived(windowWide && chips.length > 0);
+  /** The window's chips where the mode shows them; the update's in "session" mode too, where it
+   *  is the only one (SKEIN-57). */
+  const shown = $derived(windowWide ? chips : updateChip && mode === 'session' ? [updateChip] : []);
+  const right = $derived(shown.length > 0);
   /** Nothing of the session to show (no tab), or the window's side has nothing to say. */
   const nameOnly = $derived(mode === 'name' || !tab || (mode === 'window' && !right));
 
@@ -213,7 +226,7 @@
     {/if}
     {#if right}
       <div class="right">
-        <BarChips {chips} icon={chipIcon} form={L.chips} onopen={openChips} onmeasure={(w) => (chipW = w)} />
+        <BarChips chips={shown} icon={chipIcon} form={L.chips} onopen={openChips} onmeasure={(w) => (chipW = w)} />
       </div>
     {/if}
 

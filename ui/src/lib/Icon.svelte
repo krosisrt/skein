@@ -44,6 +44,7 @@
   import FolderSearch from 'lucide/dist/esm/icons/folder-search.mjs';
   import ScrollText from 'lucide/dist/esm/icons/scroll-text.mjs';
   import RotateCcw from 'lucide/dist/esm/icons/rotate-ccw.mjs';
+  import CircleArrowDown from 'lucide/dist/esm/icons/circle-arrow-down.mjs';
 
   const nodes = {
     sidebar: PanelLeft,
@@ -101,6 +102,8 @@
     text: ScrollText,
     reveal: FolderSearch,
     trash: Trash,
+    // The title bar's chip for a new version (SKEIN-57; Kairo's circle-arrow-down).
+    update: CircleArrowDown,
   } as const;
 
   let { name, size = 14, strokeWidth = 2 }: { name: keyof typeof nodes; size?: number; strokeWidth?: number } = $props();

@@ -101,7 +101,7 @@ export function readableOn(colour: string | null): string {
 
 /** What a click on the title bar opens: a menu for the session, its command, or one of the
  *  window's counts. */
-export type BarMenu = 'host' | 'command' | 'sessions' | 'down' | 'notices' | 'tunnels' | 'problems';
+export type BarMenu = 'host' | 'command' | 'sessions' | 'down' | 'notices' | 'tunnels' | 'update' | 'problems';
 
 // ----- The window's counts -----
 

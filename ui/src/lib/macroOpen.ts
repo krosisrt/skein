@@ -1,5 +1,5 @@
 /**
- * The main window asks Settings › Macros to show a macro (Edit in the snippets panel) or a new
+ * The main window asks Settings › Macros to show a macro (Edit in the macro list) or a new
  * draft (Save Selection as Macro, a recording: SKEIN-30). The request waits in localStorage,
  * which both windows share, so a Settings window opened just now still finds it; an event tells
  * one already open. Nothing is saved until the user presses Save there.

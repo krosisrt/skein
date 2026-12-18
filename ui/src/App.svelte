@@ -14,6 +14,8 @@
   import Palette from '$lib/Palette.svelte';
   import { duration, noticeText, type Notice } from '$lib/notices';
   import TitleStatus from '$lib/TitleStatus.svelte';
+  import UpdateDialog from '$lib/UpdateDialog.svelte';
+  import { updates } from '$lib/updates.svelte';
   import { counts, sshCommand, whoOf, type BarMenu } from '$lib/titleBar';
   import { fireText, type Fire } from '$lib/triggers';
   import FilesPanel from '$lib/FilesPanel.svelte';
@@ -81,6 +83,13 @@
     void watchQuit();
     void answerRecent();
     setAsker(ask);
+    // Updates (SKEIN-57): Check for Updates…, the daily check's chip, the download's progress.
+    try {
+      await updates.listen();
+      if (windowInit().check_updates) void updates.check();
+    } catch {
+      /* outside Tauri */
+    }
   });
 
   // Per-viewer conveniences, kept in the browser's storage (may be unavailable).
@@ -499,12 +508,17 @@
     void invoke('window_sessions', { titles }).catch(() => {});
   });
   /** Quit with several connected terminals in all: the one question, asked here (the current
-   *  window); Rust quits on the answer. */
+   *  window); Rust quits on the answer. Install and Restart (SKEIN-57) asks the same way. */
   async function watchQuit() {
     try {
       const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-      await getCurrentWebviewWindow().listen<string[]>('quit-requested', async ({ payload }) => {
+      const w = getCurrentWebviewWindow();
+      await w.listen<string[]>('quit-requested', async ({ payload }) => {
         const ok = await confirmAction(`Quit Skein and its ${payload.length} terminals?`, payload.join(', '), 'Quit');
+        void invoke(ok ? 'quit_confirm' : 'quit_cancel').catch(() => {});
+      });
+      await w.listen<string[]>('restart-requested', async ({ payload }) => {
+        const ok = await confirmAction(`Restart Skein and close its ${payload.length} terminals?`, payload.join(', '), 'Restart');
         void invoke(ok ? 'quit_confirm' : 'quit_cancel').catch(() => {});
       });
     } catch {
@@ -950,6 +964,10 @@
               },
             },
       );
+    const sessionItems = (): MenuItem[] =>
+      tabs.tabs.map((x) => ({ label: x.title, hint: x.key === t?.key ? 'shown' : stateLabel[x.state], run: () => selectTab(x.key) }));
+    const offered = updates.offered;
+    const update = (): MenuItem[] => (offered ? [{ label: `Skein ${offered.version}: Install…`, run: () => updates.showOffered() }] : []);
     switch (kind) {
       case 'host': {
         if (!t) return [];
@@ -979,21 +997,29 @@
         ];
       }
       case 'sessions':
-        return tabs.tabs.map((x) => ({ label: x.title, hint: x.key === t?.key ? 'shown' : stateLabel[x.state], run: () => selectTab(x.key) }));
+        return sessionItems();
       case 'down':
         return down();
       case 'notices':
         return notices();
       case 'tunnels':
         return tunnelItems();
+      case 'update':
+        return update();
       case 'problems': {
         // The chips merged into one (a narrow bar): every list, each after a line.
-        const parts = [down(), notices(), tunnelItems()].filter((p) => p.length);
+        // With no problem, the update's chip merged with the sessions' count (SKEIN-57).
+        const parts = [down(), notices(), tunnelItems(), update(), c.problems === 0 ? sessionItems() : []].filter((p) => p.length);
         return parts.flatMap((p, i) => p.map((item, j) => (i > 0 && j === 0 ? { ...item, rule: true } : item)));
       }
     }
   }
   function showBarMenu(kind: BarMenu, at: { x: number; y: number }) {
+    // The update's chip opens the update dialog, not a menu (SKEIN-57, as Kairo's).
+    if (kind === 'update') {
+      updates.showOffered();
+      return;
+    }
     const items = barMenuItems(kind);
     if (items.length) sideMenu = { items, x: at.x, y: at.y };
   }
@@ -1400,6 +1426,9 @@
     }
   }
 
+  /** The update dialog is up (SKEIN-57): it takes the keys, after the dialogs below. */
+  const updateShown = $derived(updates.step.kind !== 'closed' && updates.step.kind !== 'restarting');
+
   function onWindowKey(e: KeyboardEvent) {
     if (kitDrag.source) return; // the drag takes the keys (Esc cancels it)
     if (login) {
@@ -1431,6 +1460,7 @@
       }
       return;
     }
+    if (updateShown) return; // its own keys (UpdateDialog)
     const action = matchShortcut(e, os);
     if (!action) return;
     paneMenu = null;
@@ -1576,6 +1606,7 @@
       tab={tabs.current ?? null}
       all={tabs.tabs}
       tunnels={tunnels.list}
+      update={updates.offered?.version ?? null}
       mode={ui.titleBar}
       onmenu={showBarMenu}
       onfiles={() => toggleFiles(true)}
@@ -2145,6 +2176,9 @@
 {#if kitDrag.source}
   <div class="drag-layer" aria-hidden="true"></div>
 {/if}
+
+<!-- Check for Updates… and the update's chip (SKEIN-57). -->
+<UpdateDialog onclosed={() => void tick().then(focusTerminal)} />
 
 <style>
   .app {

@@ -1,6 +1,6 @@
 [package]
 name = "skein-gui"
-version = "0.4.9"
+version = "0.4.10"
 edition = "2021"
 description = "skein: desktop SSH client (the Tauri app)"
 publish = false
@@ -24,6 +24,11 @@ tauri-plugin-dialog = "2"
 tauri-plugin-window-state = "2"
 # Notices (SKEIN-27): an OS notification when a background tab's command ends.
 tauri-plugin-notification = "2"
+# Checks the public GitHub releases for a new version, downloads its signed archive and installs it
+# in place (updates.rs, SKEIN-57, as Kairo). Only its Rust API is used: the pages call Skein's own
+# commands. 2.14 rather than Kairo's 2.12.0: on macOS a failed install no longer deletes the
+# installed app (2.13.2), and the archive is checked before it is installed (2.14.0).
+tauri-plugin-updater = "2.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The installed fonts for Settings › Appearance › Fonts (WebKit cannot list them): pure Rust

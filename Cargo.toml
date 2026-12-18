@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "skein"
-version = "0.4.9"
+version = "0.4.10"
 edition = "2021"
 description = "skein core: ssh config, PTY sessions, logging, settings, rules, secrets, macros (no Tauri)"
 publish = false

@@ -8,7 +8,7 @@ lacks:
   and per-host settings; Quick connect for anything else.
 - Tabs and split panes, several windows, and broadcast input to many tabs at once.
 - Regex highlighting and triggers, macros (a bar of them, recorded or written), aliases, and a
-  snippets panel.
+  macro list.
 - Files: browse, upload and download over SFTP, FTP and FTPS, beside a terminal or on their own.
 - Tunnels on a host's own connection, and a log of every session's output.
 - Passwords kept in the system's keychain only.
@@ -22,7 +22,9 @@ or later (`ssh -V`); macOS and current distributions have it.
 **macOS 13 or later on Apple silicon**: open `Skein_<version>_aarch64.dmg` and drag Skein to
 Applications. It is signed with a Developer ID and notarised by Apple, so it opens without a
 warning. The `.manifest.json` beside it records the build, the signature and the notarisation.
-The command line is `/Applications/Skein.app/Contents/MacOS/skein`.
+The command line is `/Applications/Skein.app/Contents/MacOS/skein`. Skein then keeps itself up
+to date: it looks for a new version once a day and installs it when you say so (Skein › Check
+for Updates…; Settings › General › Updates turns the daily check off).
 
 **Debian 12 or later, Ubuntu 24.04 or later** (x86_64): `sudo apt install ./Skein_<version>_amd64.deb`.
 It brings WebKitGTK and `openssh-client`, and installs the command `skein` in `/usr/bin`.

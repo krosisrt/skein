@@ -1,5 +1,5 @@
 /**
- * The snippets panel (SKEIN-30, docs/next/snippets.md): the macros as a searchable library beside
+ * The macro list (SKEIN-30, docs/next/snippets.md; "Snippets" until 2026-12-17): the macros as a searchable library beside
  * the terminal, and the aliases (SKEIN-49). The pure parts, tested in snippets.test.ts: the order
  * (this tab's first), the search, what a row shows, what "Type" may type, and a new alias.
  */

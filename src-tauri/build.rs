@@ -12,7 +12,13 @@ fn main() {
             .and_then(|o| String::from_utf8(o.stdout).ok())
             .map(|s| s.trim().to_string())
     };
-    let count = git(&["rev-list", "--count", "HEAD"]).unwrap_or_else(|| "0".into());
+    // A shallow clone counts only the commits it has (release builds said <date>.1 until
+    // SKEIN-58): its count is unknown, so 0 and a warning in the build log, never a plausible 1.
+    let shallow = git(&["rev-parse", "--is-shallow-repository"]).as_deref() == Some("true");
+    if shallow {
+        println!("cargo:warning=a shallow clone: the build number's commit count is unknown (fetch the whole history)");
+    }
+    let count = if shallow { None } else { git(&["rev-list", "--count", "HEAD"]) }.unwrap_or_else(|| "0".into());
     let date = git(&["log", "-1", "--format=%cd", "--date=format:%Y%m%d"])
         .filter(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit()))
         .unwrap_or_else(|| "00000000".into());
@@ -92,6 +98,9 @@ fn main() {
                 "window_sessions",
                 "quit_confirm",
                 "quit_cancel",
+                "update_check",
+                "update_install",
+                "update_restart",
                 "macros_list",
                 "macro_save",
                 "macro_delete",

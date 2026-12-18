@@ -9,7 +9,8 @@
   import LucideIcon from './LucideIcon.svelte';
   import { iconNode } from './lucide.svelte';
   import IconPicker from './IconPicker.svelte';
-  import { schemeGroups } from '@krosis/theme-kit';
+  import { MORE_COLOURS, schemeGroups } from '@krosis/theme-kit';
+  import { ColourSwatch } from '@krosis/theme-kit/svelte';
   import { describeTerminal } from './theme';
   import { customList } from './customSchemes.svelte';
 
@@ -206,6 +207,19 @@
 
   function originText(r: Resolved): string {
     return r.origin.kind === 'group' ? `group ${r.origin.name}` : r.origin.kind;
+  }
+
+  /** A colour this host sets itself, or null: it takes the group's, the defaults' or none, and
+   *  the picker shows Default (STYLE.md "Colours", SKEIN-56). */
+  function own(key: string): string | null {
+    const r = get(key);
+    return r?.origin.kind === 'host' && typeof r.value === 'string' ? r.value : null;
+  }
+  /** What Default means for a colour: where an inherited one comes from, else `none`. */
+  function inherited(key: string, none: string): string {
+    const r = get(key);
+    if (!r || r.origin.kind === 'host') return none;
+    return `${originText(r)}'s colour`;
   }
 
   async function set(key: string, value: unknown) {
@@ -411,10 +425,17 @@
     <p class="tk-info-msg tk-error">{settingsError}</p>
   {/if}
   <div class="edit">
-    <label>
+    <div class="field">
       <span>Tab colour</span>
-      <input type="color" value={String(get('tab_color')?.value ?? '#8f8f8f')} onchange={(e) => set('tab_color', e.currentTarget.value)} />
-    </label>
+      <ColourSwatch
+        label="Tab colour"
+        value={own('tab_color')}
+        more={MORE_COLOURS}
+        defaultLabel="Default"
+        defaultNote={inherited('tab_color', 'no tab colour')}
+        onchange={(v) => set('tab_color', v)}
+      />
+    </div>
     <div class="look">
       <span>Host list</span>
       <div class="look-body">
@@ -429,10 +450,26 @@
         </div>
         <IconPicker value={currentIcon} suggested={SUGGESTED} onpick={(name) => set('icon', name)} />
         <div class="look-row">
-          <label class="mini">Icon <input type="color" value={view.iconColor ?? view.tabColor ?? '#8f8f8f'} onchange={(e) => set('icon_color', e.currentTarget.value)} /></label>
-          {#if get('icon_color')?.origin.kind === 'host'}<button class="link" onclick={() => set('icon_color', null)}>reset</button>{/if}
-          <label class="mini">Name <input type="color" value={view.textColor ?? '#e8e8e8'} onchange={(e) => set('text_color', e.currentTarget.value)} /></label>
-          {#if get('text_color')?.origin.kind === 'host'}<button class="link" onclick={() => set('text_color', null)}>reset</button>{/if}
+          <span class="mini">Icon
+            <ColourSwatch
+              label="Icon colour"
+              value={own('icon_color')}
+              more={MORE_COLOURS}
+              defaultLabel="Default"
+              defaultNote={inherited('icon_color', 'the tab colour')}
+              onchange={(v) => set('icon_color', v)}
+            />
+          </span>
+          <span class="mini">Name
+            <ColourSwatch
+              label="Name colour"
+              value={own('text_color')}
+              more={MORE_COLOURS}
+              defaultLabel="Default"
+              defaultNote={inherited('text_color', 'the normal text colour')}
+              onchange={(v) => set('text_color', v)}
+            />
+          </span>
         </div>
       </div>
     </div>
@@ -779,8 +816,13 @@
   .look > span {
     color: var(--text-tertiary);
   }
-  .edit label.mini {
-    flex-direction: row;
+  /* A colour setting (SKEIN-56): its name over the field, as a label's. */
+  .edit .field {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    color: var(--text-tertiary);
   }
   .look-body {
     flex: 1;

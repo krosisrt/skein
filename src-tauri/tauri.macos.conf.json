@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "macos/Credits.rtf": "Credits.rtf"
+    }
+  }
+}

@@ -8,6 +8,8 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
+  import { MORE_COLOURS } from '@krosis/theme-kit';
+  import { ColourSwatch } from '@krosis/theme-kit/svelte';
   import Icon from '$lib/Icon.svelte';
   import IconPicker from '$lib/IconPicker.svelte';
   import LucideIcon from '$lib/LucideIcon.svelte';
@@ -170,7 +172,7 @@
   onMount(() => {
     void load().then(takeRequest);
     const un = listen('hosts-changed', () => void load());
-    // The snippets panel's Edit, Save Selection as Macro, a recording (SKEIN-30).
+    // The macro list's Edit, Save Selection as Macro, a recording (SKEIN-30).
     const unOpen = listen('macro-open', () => void load().then(takeRequest));
     return () => {
       void un.then((f) => f());
@@ -516,7 +518,7 @@
         {#if problems.name}<p class="problem">{problems.name}</p>{/if}
         <label class="field">
           <span>Description</span>
-          <input bind:value={draft.description} spellcheck="true" maxlength="200" placeholder="One line, shown in the snippets panel" />
+          <input bind:value={draft.description} spellcheck="true" maxlength="200" placeholder="One line, shown in the macro list" />
         </label>
 
         <div class="field">
@@ -548,8 +550,16 @@
                   <span style:color={draft.icon ? null : draft.color || null}>{draft.name.trim() || 'New macro'}</span>
                 {/if}
               </span>
-              <label class="mini">Colour <input type="color" value={draft.color || '#8f8f8f'} onchange={(e) => draft && (draft.color = e.currentTarget.value)} /></label>
-              {#if draft.color}<button type="button" class="tk-btn" onclick={() => draft && (draft.color = '')}>No colour</button>{/if}
+              <span class="mini">Colour
+                <ColourSwatch
+                  label="Macro colour"
+                  value={draft.color || null}
+                  more={MORE_COLOURS}
+                  defaultLabel="Default"
+                  defaultNote="the normal text colour"
+                  onchange={(v) => draft && (draft.color = v ?? '')}
+                />
+              </span>
               {#if draft.icon}<button type="button" class="tk-btn" onclick={() => draft && (draft.icon = '')}>No icon</button>{/if}
             </div>
             <IconPicker value={draft.icon} suggested={MACRO_ICONS} onpick={(name) => draft && (draft.icon = name)} />
