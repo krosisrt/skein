@@ -45,6 +45,8 @@ export interface Host {
   id?: string | null;
   owner?: Owner | null;
   state?: LinkState | null;
+  /** A config host moved in Skein: not in the folder its heading says (SKEIN-62). */
+  moved?: boolean;
   lastOpened?: string | null;
   /** `ssh` (none: a config host), or `mosh`, `local`, `command` (SKEIN-46). */
   kind?: Kind;
@@ -195,6 +197,8 @@ export interface HostList {
   files: string[];
   warnings: string[];
   groupMeta: GroupMeta[];
+  /** Every folder, in order: the config's headings, then those made in Skein; empty ones too. */
+  folders?: string[];
   /** The Pinned section's aliases, in order (theme-kit TK11). */
   pinned: string[];
   /** What the sync asks (SKEIN-40). */
@@ -286,12 +290,16 @@ export interface HostGroup {
   hosts: Host[];
 }
 
-/** Hosts in groups, in config order; hosts with no group first, under "Hosts", wherever they
- *  are saved (SKEIN-60: a group never says where a host is kept; its details do). */
-export function groupHosts(hosts: Host[]): HostGroup[] {
-  const groups: HostGroup[] = [];
+/** The list's name for the hosts in no folder. */
+export const NO_FOLDER = 'Hosts';
+
+/** Hosts in groups; hosts with no group first, under "Hosts", wherever they are saved (SKEIN-60:
+ *  a group never says where a host is kept; its details do). `folders`: every folder, in the
+ *  order to list them, empty ones too, so a moved host never moves a folder (SKEIN-62). */
+export function groupHosts(hosts: Host[], folders: readonly string[] = []): HostGroup[] {
+  const groups: HostGroup[] = folders.map((name) => ({ name, hosts: [] }));
   for (const h of hosts) {
-    const name = h.group ?? 'Hosts';
+    const name = h.group ?? NO_FOLDER;
     let g = groups.find((x) => x.name === name);
     if (!g) {
       g = { name, hosts: [] };
@@ -372,6 +380,27 @@ class HostStore {
 
   find(alias: string): Host | undefined {
     return this.list.hosts.find((h) => h.alias === alias || h.aliases.includes(alias));
+  }
+
+  /** Every folder's name, in the list's order: the choices of a folder field or menu. */
+  folderNames(): string[] {
+    return groupHosts(this.list.hosts, this.list.folders)
+      .map((g) => g.name)
+      .filter((n) => n !== NO_FOLDER);
+  }
+
+  /** Lists a host in a folder (null: under "Hosts"): shown at once, then kept in Skein's store;
+   *  `~/.ssh/config` is never written (SKEIN-62). */
+  async move(h: Host, folder: string | null) {
+    if (!h.id) throw new Error('Skein has no store to keep it in');
+    const shown = this.list.hosts.find((x) => x.id === h.id);
+    if (shown) shown.group = folder;
+    try {
+      await invoke('conn_move', { id: h.id, folder });
+    } catch (e) {
+      void this.load();
+      throw e;
+    }
   }
 
   isPinned(alias: string): boolean {

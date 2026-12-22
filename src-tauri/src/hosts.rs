@@ -7,6 +7,7 @@ use skein::macros::{self, Alias, Macro, Macros, Store};
 use skein::rules::{self, Rule, Rules};
 use skein::settings::{self, Resolved, Settings};
 use skein::sshconfig::{self, effective, watch::ConfigWatch, write as config_write, HostEntry, MatchBlock, PatternBlock, SshConfig};
+use skein::store::folders::Folders;
 use skein::store::sync::{self as store_sync, ReviewItem};
 use skein::store::{self, Connection, LinkState, Owner, Store as ConnStore};
 use std::collections::HashMap;
@@ -252,13 +253,27 @@ impl Hosts {
         self.config.lock().unwrap().hosts.iter().find(|h| h.alias == alias).cloned()
     }
 
-    /// The host's group: in the ssh config for a config host, its folder for Skein's own.
+    /// The folder the host is listed in, which is its group for the settings: its heading in the
+    /// ssh config, unless it was moved in Skein (SKEIN-62); its own for a host of Skein's.
     pub fn config_group(&self, alias: &str) -> Option<String> {
         let in_config = self.config.lock().unwrap().hosts.iter().find(|h| h.alias == alias || h.aliases.iter().any(|a| a == alias)).map(|h| h.group.clone());
         match self.connection(alias) {
-            Some(c) if c.owner != Owner::Config || in_config.is_none() => c.folder.or(in_config.flatten()),
-            _ => in_config.flatten(),
+            Some(c) => {
+                let heading = in_config.unwrap_or_else(|| c.folder.clone());
+                self.read_store(|s| s.folders()).of(&c, heading.as_deref())
+            }
+            None => in_config.flatten(),
         }
+    }
+
+    /// The heading of the host's block in the ssh config, if it has one.
+    pub fn heading(&self, alias: &str) -> Option<String> {
+        self.entry(alias).and_then(|h| h.group)
+    }
+
+    /// Every heading with hosts under it, in the config's order (a name may come twice).
+    pub fn headings(&self) -> Vec<String> {
+        self.config.lock().unwrap().hosts.iter().filter_map(|h| h.group.clone()).collect()
     }
 }
 
@@ -337,6 +352,8 @@ pub struct HostView {
     owner: Option<Owner>,
     state: Option<LinkState>,
     /// When it was last opened.
+    /// A config host listed somewhere else than its heading says: moved in Skein (SKEIN-62).
+    moved: bool,
     last_opened: Option<String>,
     /// `ssh`, or `mosh`, `local`, `command` (SKEIN-46).
     kind: String,
@@ -354,6 +371,9 @@ pub struct HostList {
     warnings: Vec<String>,
     /// The headings' `#: group` lines (DESIGN §4a).
     group_meta: Vec<skein::sshconfig::GroupMeta>,
+    /// Every folder, in the list's order: the config's headings, then those made in Skein; empty
+    /// ones too (SKEIN-62).
+    folders: Vec<String>,
     /// The Pinned section's aliases, in order (theme-kit TK11).
     pinned: Vec<String>,
     /// What the sync asks the user (the review sheet, SKEIN-40).
@@ -386,7 +406,7 @@ impl Hosts {
     /// Skein's own; api 1 adds `id` and `kind` (SKEIN-40), the other fields unchanged (Kairo).
     pub fn control_hosts(&self) -> Vec<serde_json::Value> {
         let config = self.config();
-        let conns: Vec<Connection> = self.read_store(|s| s.list());
+        let (conns, folders) = self.read_store(|s| Ok((s.list()?, s.folders()?)));
         let mut out: Vec<serde_json::Value> = config
             .hosts
             .iter()
@@ -394,14 +414,14 @@ impl Hosts {
                 let label = h.meta.get("title").cloned().unwrap_or_else(|| h.alias.clone());
                 let c = conns.iter().find(|c| c.name == h.alias);
                 let id = c.map(|c| c.id.clone());
-                // As the sidebar: a host Skein owns is in its folder.
-                let group = c.filter(|c| c.owner != Owner::Config).and_then(|c| c.folder.clone()).or_else(|| h.group.clone());
+                // The folder the sidebar shows.
+                let group = c.map_or_else(|| h.group.clone(), |c| folders.of(c, h.group.as_deref()));
                 serde_json::json!({ "alias": h.alias, "group": group, "label": label, "id": id, "kind": "ssh" })
             })
             .collect();
         for c in conns.iter().filter(|c| !config.hosts.iter().any(|h| h.alias == c.name)) {
             let label = c.title.clone().unwrap_or_else(|| c.name.clone());
-            out.push(serde_json::json!({ "alias": c.name, "group": c.folder, "label": label, "id": c.id, "kind": c.kind }));
+            out.push(serde_json::json!({ "alias": c.name, "group": folders.of(c, c.folder.as_deref()), "label": label, "id": c.id, "kind": c.kind }));
         }
         out
     }
@@ -427,10 +447,16 @@ pub fn hosts_list(state: State<'_, Hosts>) -> HostList {
     warnings.extend(state.rules().warnings.into_iter().map(|w| format!("highlight.toml: {w}")));
     // Each names its file (macros/x.toml, aliases.toml).
     warnings.extend(state.macros().warnings);
-    let (conns, review, last): (Vec<Connection>, Vec<ReviewItem>, HashMap<String, String>) =
-        state.read_store(|s| Ok((s.list()?, store_sync::review(s, &config)?, s.last_opened()?)));
+    type FromStore = (Vec<Connection>, Vec<ReviewItem>, HashMap<String, String>, Folders);
+    let (conns, review, last, folders): FromStore =
+        state.read_store(|s| Ok((s.list()?, store_sync::review(s, &config)?, s.last_opened()?, s.folders()?)));
     let opt = |h: &HostEntry, key: &str| h.options.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.clone());
-    let view = |h: HostEntry, c: Option<&Connection>| {
+    let view = |mut h: HostEntry, c: Option<&Connection>| {
+        // The folder it is listed in, which its group settings follow (SKEIN-62).
+        let heading = h.group.clone();
+        if let Some(c) = c {
+            h.group = folders.of(c, heading.as_deref());
+        }
         let tags: Vec<String> = h.meta.get("tags").map(|t| t.split(',').map(str::to_string).collect()).unwrap_or_default();
         let resolved = settings.resolve_with(&h.alias, h.group.as_deref(), &tags);
         let text = |key: &str| resolved.iter().find(|r| r.key == key).and_then(|r| r.value.as_str().map(str::to_string));
@@ -448,6 +474,7 @@ pub fn hosts_list(state: State<'_, Hosts>) -> HostList {
             proxy_jump: opt(&h, "proxyjump"),
             id: c.map(|c| c.id.clone()),
             owner: c.map(|c| c.owner),
+            moved: c.is_some_and(|c| c.owner == Owner::Config) && h.group != heading,
             state: c.map(|c| c.state),
             last_opened: c.and_then(|c| last.get(&c.id).cloned()),
             kind: c.map_or_else(|| "ssh".to_string(), |c| c.kind.clone()),
@@ -464,14 +491,7 @@ pub fn hosts_list(state: State<'_, Hosts>) -> HostList {
                 // A block with a Skein-only host's name (a clash): Skein's host is listed, the
                 // review sheet shows the block.
                 Some(c) if c.owner == Owner::Skein => view(entry_of(c), Some(c)),
-                _ => {
-                    let mut e = h.clone();
-                    // A written host's folder is Skein's (the dialog's).
-                    if let Some(f) = c.filter(|c| c.owner == Owner::Written).and_then(|c| c.folder.clone()) {
-                        e.group = Some(f);
-                    }
-                    view(e, c)
-                }
+                _ => view(h.clone(), c),
             }
         })
         .collect();
@@ -480,13 +500,21 @@ pub fn hosts_list(state: State<'_, Hosts>) -> HostList {
         hosts.push(view(entry_of(c), Some(c)));
     }
     let pinned = settings.app.pinned.clone();
+    let list = folders.all(config.hosts.iter().filter_map(|h| h.group.as_deref()));
+    // A renamed heading keeps its icon and colour.
+    let group_meta = config
+        .group_meta
+        .into_iter()
+        .filter_map(|g| folders.of_heading(Some(&g.name)).map(|name| skein::sshconfig::GroupMeta { name, ..g }))
+        .collect();
     HostList {
         hosts,
         patterns: config.patterns,
         matches: config.matches,
         files: config.files,
         warnings,
-        group_meta: config.group_meta,
+        group_meta,
+        folders: list,
         pinned,
         review,
         store_error: state.store_error.clone(),

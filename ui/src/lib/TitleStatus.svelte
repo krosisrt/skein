@@ -198,7 +198,7 @@
 {#snippet pathPiece(text: string)}
   <span class="path">
     <span class="sep" aria-hidden="true">›</span>
-    <button class="folder" title="{fullPath}: show in Files" onclick={onfiles}>{text}</button>
+    <button class="folder" title="{fullPath}: {tab?.kind === 'local' ? 'show the folder' : 'show in Files'}" onclick={onfiles}>{text}</button>
   </span>
 {/snippet}
 

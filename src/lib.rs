@@ -7,6 +7,7 @@ pub mod askpass;
 pub mod connect;
 pub mod control;
 pub mod ftp;
+pub mod localpath;
 pub mod logging;
 pub mod macros;
 pub mod pty;

@@ -31,6 +31,25 @@ describe('groupHosts', () => {
   });
 });
 
+describe('groupHosts with folders (SKEIN-62)', () => {
+  const names = (g: ReturnType<typeof groupHosts>) => g.map((x) => [x.name, x.hosts.map((y) => y.alias)]);
+  it('lists every folder in its order, empty ones too, wherever its hosts come', () => {
+    const list = [h('b', 'Lab'), h('a', 'Rack'), h('c', null)];
+    expect(names(groupHosts(list, ['Rack', 'Empty', 'Lab']))).toEqual([
+      ['Hosts', ['c']],
+      ['Rack', ['a']],
+      ['Empty', []],
+      ['Lab', ['b']],
+    ]);
+  });
+  it('puts a folder it was not told of last', () => {
+    expect(names(groupHosts([h('a', 'Old'), h('b', 'Rack')], ['Rack']))).toEqual([
+      ['Rack', ['b']],
+      ['Old', ['a']],
+    ]);
+  });
+});
+
 describe('jump-host routes (SKEIN-26)', () => {
   it('says the way in words', () => {
     const hop = (label: string) => ({ label, target: label });

@@ -10,6 +10,7 @@ mod dragout;
 mod files;
 mod hosts;
 mod kairo;
+mod localpaths;
 mod logs;
 mod macrofiles;
 mod menu;
@@ -211,6 +212,11 @@ pub fn run() {
             sshwrite::ssh_plan_remove,
             connections::conn_create,
             connections::conn_update,
+            connections::conn_move,
+            connections::conn_follow,
+            connections::folder_create,
+            connections::folder_rename,
+            connections::folder_delete,
             connections::conn_delete,
             connections::conn_resolve,
             connections::conn_recents,
@@ -273,6 +279,9 @@ pub fn run() {
             files::files_download,
             files::files_stop,
             files::files_reveal,
+            localpaths::local_paths,
+            localpaths::local_show,
+            localpaths::local_open,
             files::files_drag_out,
             files::files_download_dir,
             files::files_choose_download_dir,

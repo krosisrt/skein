@@ -92,7 +92,7 @@ impl Sessions {
         }
     }
 
-    fn get(&self, id: u32) -> Result<Arc<Session>, String> {
+    pub fn get(&self, id: u32) -> Result<Arc<Session>, String> {
         self.map.lock().unwrap().get(&id).cloned().ok_or_else(|| format!("no session {id}"))
     }
 

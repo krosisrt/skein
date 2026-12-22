@@ -10,6 +10,7 @@
   import { iconNode } from './lucide.svelte';
   import DebugPanel from './DebugPanel.svelte';
   import { osc7Path, titleCwd } from './files';
+  import { lineAt, underHome, type LocalPaths } from './localPaths';
   import { CommandWatch, ECHO_MS, echoTarget, noticeConfig, showsEcho, type Notice } from './notices';
   import { commandText } from './titleBar';
   import { windowFocus } from './focus.svelte';
@@ -203,7 +204,8 @@
     let osc7Seen = false;
     term.parser.registerOscHandler(7, (data) => {
       const p = osc7Path(data);
-      if (p) {
+      // A local tab's folder is asked of the system (SKEIN-61).
+      if (p && tab.kind === 'ssh') {
         osc7Seen = true;
         tab.remoteCwd = p;
       }
@@ -212,7 +214,7 @@
     // Without OSC 7, the title stock bash sets at each prompt, "user@host: ~/dir" (SKEIN-37; a
     // `~` is put under the home by the Files panel). OSC 7, once seen, wins.
     term.onTitleChange((title) => {
-      if (osc7Seen) return;
+      if (osc7Seen || tab.kind !== 'ssh') return;
       const p = titleCwd(title);
       if (p) tab.remoteCwd = p;
     });
@@ -385,6 +387,7 @@
 
   onDestroy(() => {
     clearInterval(noticeTimer);
+    folderTimers.forEach(clearTimeout);
     resizeObserver?.disconnect();
     unlistenSettings?.();
     highlighter?.dispose();
@@ -608,6 +611,7 @@
       connectedAt = Date.now();
       tab.connectedAt = connectedAt;
       if (exitedEarly) onExit(exitedEarly);
+      folderSoon();
     } catch (err) {
       ended = true;
       tab.state = 'failed';
@@ -726,8 +730,10 @@
    *  running (SKEIN-48). The line as the screen shows it, never the keys (D7). */
   function watchKeys(data: string) {
     const alt = term.buffer.active.type === 'alternate';
-    if (data.includes('\r')) watch.enter(Date.now(), screenBefore(), alt);
-    else {
+    if (data.includes('\r')) {
+      watch.enter(Date.now(), screenBefore(), alt);
+      folderSoon();
+    } else {
       const n = watch.typing(Date.now(), lineToCursor(), alt);
       if (n) notice(n);
     }
@@ -1181,6 +1187,46 @@
     onmenu?.(e.clientX, e.clientY);
   }
 
+  // ----- A local tab's folder and paths (SKEIN-61) -----
+
+  /** The line of output at a point of the window, and the character there. */
+  function outputAt(x: number, y: number) {
+    const r = term?.element?.querySelector('.xterm-screen')?.getBoundingClientRect();
+    if (!r || x < r.left || y < r.top || x >= r.right || y >= r.bottom) return null;
+    const row = Math.floor(((y - r.top) / r.height) * term.rows);
+    return lineAt(term.buffer.active, term.buffer.active.viewportY + row, Math.floor(((x - r.left) / r.width) * term.cols));
+  }
+
+  /** Where a local tab is, and the file that the selection, else the text at a point, names. */
+  export async function localPaths(at?: { x: number; y: number }): Promise<LocalPaths | null> {
+    const id = tab.sessionId;
+    if (tab.kind !== 'local' || id === null || ended) return null;
+    const ask = (text: string | null, col: number | null) => invoke<LocalPaths>('local_paths', { id, text, col }).catch(() => null);
+    const selected = at ? selection().trim() : '';
+    const under = at ? outputAt(at.x, at.y) : null; // before waiting: the output may move on
+    let found = selected ? await ask(selected, null) : null;
+    if (!found?.path) found = await ask(under?.text ?? null, under?.col ?? null);
+    if (found?.cwd) tab.remoteCwd = underHome(found.cwd, found.home);
+    return found;
+  }
+
+  /** The title bar's folder: asked again after an Enter, once a `cd` has had time to act, and
+   *  once more for a slower one. */
+  let folderTimers: ReturnType<typeof setTimeout>[] = [];
+  function folderSoon() {
+    if (tab.kind !== 'local') return;
+    folderTimers.forEach(clearTimeout);
+    folderTimers = [250, 1500].map((ms) => setTimeout(() => void localPaths(), ms));
+  }
+
+  /** ⌘-click (Ctrl on Linux) on a path in a local tab shows it in Finder; it never opens it. */
+  function onPathClick(e: MouseEvent) {
+    if (e.button !== 0 || !(os === 'mac' ? e.metaKey : e.ctrlKey) || tab.kind !== 'local' || !takesMenu(e)) return;
+    void localPaths({ x: e.clientX, y: e.clientY }).then((p) => {
+      if (p?.path) return invoke('local_show', { path: p.path, inside: false });
+    });
+  }
+
   /** The menu's Select All (SKEIN-50): the whole buffer, scrollback too, as xterm's ⌘A. */
   export function selectAll() {
     term?.selectAll();
@@ -1265,7 +1311,7 @@
 >
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="xterm-host" class:with-bar={showBar || !!running || !!macroError || !!recState} bind:this={host} onpastecapture={onPasteEvent}
-    onmousedowncapture={onMenuPress} oncontextmenucapture={onMenu}></div>
+    onmousedowncapture={onMenuPress} oncontextmenucapture={onMenu} onclickcapture={onPathClick}></div>
 
   {#if framed && !active && dim > 0}
     <!-- An inactive split fades towards its background (theme-kit TK5): the background colour on

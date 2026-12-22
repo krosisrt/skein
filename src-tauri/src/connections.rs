@@ -5,6 +5,7 @@
 
 use crate::hosts::Hosts;
 use serde::Deserialize;
+use skein::store::folders;
 use skein::store::{ImportReport, LinkState, NewConnection, Owner, Recent, SshFields, StoreInfo};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
@@ -43,7 +44,7 @@ fn rename_settings(hosts: &Hosts, old: &str, new: &str) -> Result<(), String> {
 /// another kind (SKEIN-46: mosh, a local shell profile, a command), always Skein's.
 #[tauri::command]
 pub fn conn_create(hosts: State<'_, Hosts>, app: AppHandle, host: NewConnection) -> Result<String, String> {
-    let host = NewConnection { name: host.name.trim().to_string(), ..host };
+    let host = NewConnection { name: host.name.trim().to_string(), folder: folders::clean(host.folder.as_deref())?, ..host };
     check_free(&hosts, &host.name, None)?;
     let kind = host.kind.clone().unwrap_or_else(|| "ssh".into());
     let c = match kind.as_str() {
@@ -61,6 +62,7 @@ pub fn conn_create(hosts: State<'_, Hosts>, app: AppHandle, host: NewConnection)
             hosts.with_store(|s| s.insert_kind(&host, &kind, &params))?
         }
     };
+    keep_folder(&hosts, host.folder.as_deref())?;
     changed(&app);
     Ok(c.id)
 }
@@ -88,7 +90,7 @@ pub struct Edit {
 }
 
 /// Saves a host's own fields: for a Skein-only host all of them; for the others the look
-/// (folder only for a written one: a config host's follows its file).
+/// and the folder (a config host's is remembered by Skein, its file untouched: SKEIN-62).
 #[tauri::command]
 pub fn conn_update(hosts: State<'_, Hosts>, app: AppHandle, edit: Edit) -> Result<(), String> {
     let c = hosts.read_store(|s| s.get(&edit.id)).ok_or("that host is gone")?;
@@ -105,11 +107,11 @@ pub fn conn_update(hosts: State<'_, Hosts>, app: AppHandle, edit: Edit) -> Resul
             check_free(&hosts, name, Some(&c.id))?;
         }
     }
-    // A field left out stays; an empty one is cleared. A config host's folder follows its file.
-    let folder = if c.owner == Owner::Config { c.folder.clone() } else { edit.folder.clone().or(c.folder.clone()) };
+    // A field left out stays; an empty one is cleared.
+    let folder = edit.folder.as_deref().map(|f| folders::clean(Some(f))).transpose()?;
     let (title, icon, notes) = (edit.title.clone().or(c.title.clone()), edit.icon.clone().or(c.icon.clone()), edit.notes.clone().or(c.notes.clone()));
     let renamed = hosts.with_store(|s| {
-        s.set_look(&c.id, folder.as_deref(), title.as_deref(), icon.as_deref(), notes.as_deref())?;
+        s.set_look(&c.id, c.folder.as_deref(), title.as_deref(), icon.as_deref(), notes.as_deref())?;
         if !skein_owned {
             return Ok(None);
         }
@@ -126,9 +128,109 @@ pub fn conn_update(hosts: State<'_, Hosts>, app: AppHandle, edit: Edit) -> Resul
             None => Ok(None),
         }
     })?;
+    if let Some(folder) = folder {
+        place(&hosts, &c.id, &c.name, folder.as_deref())?;
+    }
     if let Some(new) = renamed {
         rename_settings(&hosts, &c.name, &new)?;
     }
+    changed(&app);
+    Ok(())
+}
+
+// ----- Folders (SKEIN-62, `skein::store::folders`): nothing here writes the ssh config -----
+
+/// A folder named by the user stays when its last host leaves it. The config's own are there as
+/// long as their headings are.
+fn keep_folder(hosts: &Hosts, folder: Option<&str>) -> Result<(), String> {
+    let Some(f) = folder else { return Ok(()) };
+    let headings = hosts.headings();
+    if hosts.read_store(|s| s.folders()).all(headings.iter().map(String::as_str)).iter().any(|x| x == f) {
+        return Ok(());
+    }
+    hosts.with_store(|s| s.add_folder(f))
+}
+
+/// Lists a host in `folder`. `alias`: its name in the config, if it has a block there.
+pub fn place(hosts: &Hosts, id: &str, alias: &str, folder: Option<&str>) -> Result<(), String> {
+    keep_folder(hosts, folder)?;
+    let heading = hosts.heading(alias);
+    hosts.with_store(|s| s.place(id, folder, heading.as_deref()))
+}
+
+/// Moves a host to a folder (none, or an empty name: under "Hosts").
+#[tauri::command]
+pub fn conn_move(hosts: State<'_, Hosts>, app: AppHandle, id: String, folder: Option<String>) -> Result<(), String> {
+    let c = hosts.read_store(|s| s.get(&id)).ok_or("that host is gone")?;
+    place(&hosts, &id, &c.name, folders::clean(folder.as_deref())?.as_deref())?;
+    changed(&app);
+    Ok(())
+}
+
+/// Lists a config host under its heading in the ssh config again.
+#[tauri::command]
+pub fn conn_follow(hosts: State<'_, Hosts>, app: AppHandle, id: String) -> Result<(), String> {
+    let c = hosts.read_store(|s| s.get(&id)).ok_or("that host is gone")?;
+    let heading = hosts.heading(&c.name);
+    hosts.with_store(|s| s.follow_heading(&id, heading.as_deref()))?;
+    changed(&app);
+    Ok(())
+}
+
+/// Every folder shown now: the config's, Skein's own, and the ones hosts were given before 0.4.12.
+fn folders_now(hosts: &Hosts) -> Vec<String> {
+    let headings = hosts.headings();
+    let (folders, list) = hosts.read_store(|s| Ok((s.folders()?, s.list()?)));
+    let mut all = folders.all(headings.iter().map(String::as_str));
+    all.extend(list.iter().filter(|c| c.owner != Owner::Config).filter_map(|c| c.folder.clone()));
+    all
+}
+
+/// A new, empty folder; its name as kept.
+#[tauri::command]
+pub fn folder_create(hosts: State<'_, Hosts>, app: AppHandle, name: String) -> Result<String, String> {
+    let name = folders::clean(Some(&name))?.ok_or("Give the folder a name of its own.")?;
+    if let Some(f) = folders_now(&hosts).iter().find(|f| f.eq_ignore_ascii_case(&name)) {
+        return Err(format!("There is a folder named “{f}” already."));
+    }
+    hosts.with_store(|s| s.add_folder(&name))?;
+    changed(&app);
+    Ok(name)
+}
+
+/// Renames a folder: its hosts, its settings (`[group.<name>]`), and the macros and aliases that
+/// name it. A heading of the ssh config is renamed in Skein only.
+#[tauri::command]
+pub fn folder_rename(hosts: State<'_, Hosts>, app: AppHandle, name: String, to: String) -> Result<String, String> {
+    let to = folders::clean(Some(&to))?.ok_or("Give the folder a name of its own.")?;
+    if to == name {
+        return Ok(to);
+    }
+    if let Some(f) = folders_now(&hosts).iter().find(|f| **f != name && f.eq_ignore_ascii_case(&to)) {
+        return Err(format!("There is a folder named “{f}” already."));
+    }
+    // A group's name is matched in any case: a change of case alone leaves the files as they are.
+    if !to.eq_ignore_ascii_case(&name) {
+        let tagged = hosts.config().hosts.iter().filter_map(|h| h.meta.get("tags")).any(|t| t.split(',').any(|t| t.trim().eq_ignore_ascii_case(&name)));
+        let shared = match &hosts.settings_path {
+            Some(p) => skein::settings::rename_group(p, &name, &to, tagged)?,
+            None => tagged,
+        };
+        if let Some(m) = &hosts.macro_store {
+            m.rename_group(&name, &to, shared)?;
+        }
+    }
+    let headings = hosts.headings();
+    hosts.with_store(|s| s.rename_folder(&name, Some(&to), headings.iter().map(String::as_str)))?;
+    changed(&app);
+    Ok(to)
+}
+
+/// Deletes a folder; its hosts go under "Hosts", none is deleted. Its settings stay in hosts.toml.
+#[tauri::command]
+pub fn folder_delete(hosts: State<'_, Hosts>, app: AppHandle, name: String) -> Result<(), String> {
+    let headings = hosts.headings();
+    hosts.with_store(|s| s.rename_folder(&name, None, headings.iter().map(String::as_str)))?;
     changed(&app);
     Ok(())
 }

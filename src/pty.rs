@@ -437,6 +437,16 @@ impl Session {
         self.pid
     }
 
+    /// The folder this session is in now (SKEIN-61): that of the program in the foreground (a
+    /// shell started in the shell), or, when the system does not tell (sudo's), the shell's own.
+    pub fn cwd(&self) -> Option<std::path::PathBuf> {
+        #[cfg(unix)]
+        let front = self.master.lock().unwrap_or_else(|p| p.into_inner()).process_group_leader().and_then(|p| u32::try_from(p).ok());
+        #[cfg(not(unix))]
+        let front = None;
+        front.into_iter().chain(self.pid).find_map(crate::localpath::cwd_of)
+    }
+
     /// The app is quitting: ends the program and finishes the log now, without waiting for
     /// the forwarder (the process may exit before it runs). Found on the Mac: ⌘Q lost the text
     /// log's last screen and footer.

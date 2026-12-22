@@ -524,6 +524,48 @@ impl Store {
         crate::settings::write_private(&self.aliases_path(), &text)
     }
 
+    /// A folder of the list renamed (SKEIN-62): the macros and aliases for `old` are for `new`;
+    /// for both when `keep` (the old name still takes hosts). The files stay as written but for
+    /// their `groups`; one that does not read is left alone.
+    pub fn rename_group(&self, old: &str, new: &str, keep: bool) -> Result<(), String> {
+        fn change(groups: Option<&mut toml_edit::Item>, old: &str, new: &str, keep: bool) -> bool {
+            let Some(list) = groups.and_then(|g| g.as_array_mut()) else { return false };
+            let is = |v: &toml_edit::Value, name: &str| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(name));
+            let Some(at) = list.iter().position(|v| is(v, old)) else { return false };
+            if keep {
+                if list.iter().any(|v| is(v, new)) {
+                    return false;
+                }
+                list.push(new);
+            } else {
+                list.replace(at, new);
+            }
+            true
+        }
+        let files = self.files();
+        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        for f in files.iter().filter(|f| f.item.as_ref().is_some_and(|m| m.groups.iter().any(|g| g.eq_ignore_ascii_case(old)))) {
+            let path = self.file_path(&f.file)?;
+            let mut doc: toml_edit::DocumentMut = read_small(&path)?.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+            if change(doc.get_mut("groups"), old, new, keep) {
+                crate::settings::write_private(&path, &doc.to_string())?;
+            }
+        }
+        let path = self.aliases_path();
+        let Ok(text) = std::fs::read_to_string(&path) else { return Ok(()) };
+        let Ok(mut doc) = text.parse::<toml_edit::DocumentMut>() else { return Ok(()) };
+        let mut changed = false;
+        if let Some(list) = doc.get_mut("alias").and_then(|a| a.as_array_of_tables_mut()) {
+            for t in list.iter_mut() {
+                changed |= change(t.get_mut("groups"), old, new, keep);
+            }
+        }
+        if changed {
+            crate::settings::write_private(&path, &doc.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Splits the old `macros.toml`, if there is one: each `[[macro]]` table into its own file in
     /// `macros/`, as written (one with a problem too, so nothing is lost; it is reported when
     /// read), its `[[alias]]` tables added to `aliases.toml`, and the file renamed
@@ -1137,5 +1179,21 @@ expansion = "a\nb"
         let seen = std::fs::read_to_string(store.starter_seen_path()).unwrap();
         assert!(seen.lines().any(|l| l == set[0].name) && seen.lines().any(|l| l == "a-new-starter"), "{seen}");
     }
-}
 
+    #[test]
+    fn a_renamed_folder_keeps_its_macros_and_aliases() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path().to_path_buf());
+        std::fs::create_dir_all(store.macros_dir()).unwrap();
+        let file = store.macros_dir().join("a.toml");
+        std::fs::write(&file, "# kept\nname = \"a\"\ngroups = [\"Lab\", \"x\"]\nsteps = [{ send = \"a\" }]\n").unwrap();
+        std::fs::write(store.aliases_path(), "[[alias]]\nname = \"ll\"\nexpansion = \"ls -l\"\ngroups = [\"lab\"]\n").unwrap();
+        store.rename_group("Lab", "Home", false).unwrap();
+        let m = store.load();
+        assert_eq!(m.macros[0].groups, ["Home", "x"]);
+        assert_eq!(m.aliases[0].groups, ["Home"]);
+        assert!(std::fs::read_to_string(&file).unwrap().starts_with("# kept"));
+        store.rename_group("Home", "Den", true).unwrap();
+        assert_eq!(store.load().macros[0].groups, ["Home", "x", "Den"]);
+    }
+}

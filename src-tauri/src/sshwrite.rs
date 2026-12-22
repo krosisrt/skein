@@ -111,7 +111,7 @@ pub fn ssh_plan_add(hosts: State<'_, Hosts>, plans: State<'_, Plans>, host: NewH
         return Err(format!("{} is already a host in Skein", host.alias));
     }
     let existing = hosts.all_names();
-    let folder = folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
+    let folder = skein::store::folders::clean(folder.as_deref())?;
     Ok(keep(&plans, write::plan_add(&dir, &config, &host, &existing)?, After::Added { folder }))
 }
 
@@ -226,7 +226,7 @@ pub async fn ssh_apply(hosts: State<'_, Hosts>, plans: State<'_, Plans>, app: Ap
     match after {
         After::Added { folder: Some(f) } => {
             if let Some(c) = hosts.connection(&alias) {
-                hosts.with_store(|s| s.set_folder(&c.id, Some(&f)))?;
+                crate::connections::place(&hosts, &c.id, &alias, Some(&f))?;
             }
         }
         After::Delete { id } => hosts.with_store(|s| s.delete(&id))?,

@@ -74,7 +74,7 @@
 
 <div class="pane-menu tk-popover" role="menu" aria-label="Pane" tabindex="-1" bind:this={menu} style:left="{pos.x}px" style:top="{pos.y}px"
   {onkeydown} oncontextmenu={(e) => e.preventDefault()}>
-  {#each items as item (item.label)}
+  {#each items as item, i (i)}
     {#if item.rule}<div class="rule"></div>{/if}
     <button class="tk-list-row" role="menuitem" disabled={item.disabled} onclick={() => choose(item)}>
       <span>{item.label}</span>{#if item.hint}<kbd>{item.hint}</kbd>{/if}
@@ -87,8 +87,17 @@
     position: fixed;
     z-index: 25;
     min-width: 190px;
+    max-width: 360px;
+    /* A long list (Move to Folder) scrolls inside the window. */
+    max-height: calc(100vh - 8px);
+    overflow-y: auto;
     /* theme-kit's .tk-popover draws it, .tk-list-row its items (STYLE.md, Dialogs and popovers). */
     outline: none;
+  }
+  button > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   button {
     display: flex;

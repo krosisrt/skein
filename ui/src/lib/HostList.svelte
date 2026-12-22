@@ -1,7 +1,7 @@
 <script lang="ts">
   /** The host list from ~/.ssh/config (DESIGN §4, Main mockup): groups, patterns, local shell. */
   import { onMount } from 'svelte';
-  import { groupHosts, hosts, isMissing, kindIcon, kindTag, needsReview, runsHere, runsText, stateText, viaText, type Host } from './hosts.svelte';
+  import { groupHosts, hosts, NO_FOLDER, isMissing, kindIcon, kindTag, needsReview, runsHere, runsText, stateText, viaText, type Host } from './hosts.svelte';
   import LucideIcon from './LucideIcon.svelte';
   import Icon from './Icon.svelte';
   import { addDropZone, drag, fadeMotion, heightMotion } from '@krosis/theme-kit/svelte';
@@ -27,6 +27,8 @@
     ontunnelmenu,
     onaddtunnel,
     onsidemenu,
+    foldermenu,
+    onmove,
   }: {
     /** Shown (⌘B). Shut, it slides to nothing and stays in the page, its scroll and groups kept
      *  (theme-kit `.tk-slide-x`, STYLE.md "Motion"). */
@@ -57,6 +59,11 @@
     /** A menu of the sidebar's own (a heading, the space under the list: SKEIN-36), its
      *  entries ready, at a point in the window. */
     onsidemenu?: (items: MenuItem[], x: number, y: number) => void;
+    /** A folder's own entries (New Host Here…, Rename…, Delete…: SKEIN-62); null: the space
+     *  under the list. */
+    foldermenu?: (folder: string | null) => MenuItem[];
+    /** A host dropped on a folder (null: "Hosts"). */
+    onmove?: (host: Host, folder: string | null) => void;
   } = $props();
 
   // ---------------------------------------------------------------------------
@@ -119,7 +126,46 @@
     onmenu(h, e.clientX, e.clientY);
   }
 
-  const groups = $derived(groupHosts(hosts.list.hosts));
+  const groups = $derived.by(() => {
+    const g = groupHosts(hosts.list.hosts, hosts.list.folders);
+    // "Hosts" takes a host out of its folder: there to drop on while one is dragged.
+    if (pinDrag && (drag.source?.data as Host).group !== null && !g.some((x) => x.name === NO_FOLDER)) g.unshift({ name: NO_FOLDER, hosts: [] });
+    return g;
+  });
+
+  // ---------------------------------------------------------------------------
+  // A host dragged onto a folder, anywhere over its heading or rows, moves there (SKEIN-62;
+  // STYLE.md "Dropping on a group"). Pinned and the terminals take it as before.
+  // ---------------------------------------------------------------------------
+  let scrollEl = $state<HTMLElement | null>(null);
+  function folderZone(el: HTMLElement, name: string) {
+    const off = addDropZone({
+      el,
+      check: (s, _x, y) => {
+        const h = s.kind === 'host' ? (s.data as Host | null) : null;
+        const r = scrollEl?.getBoundingClientRect();
+        // A part scrolled out of sight takes nothing.
+        if (!h?.id || !r || y < r.top || y >= r.bottom) return null;
+        return (h.group ?? NO_FOLDER) === name ? null : { ok: true };
+      },
+      drop: (s) => onmove?.(s.data as Host, name === NO_FOLDER ? null : name),
+    });
+    return { destroy: off };
+  }
+  const dropFolder = $derived(pinDrag ? (drag.zone?.el.dataset.folder ?? null) : null);
+  // Near the list's top or bottom edge, a dragged host scrolls it.
+  $effect(() => {
+    if (!pinDrag) return;
+    let frame = requestAnimationFrame(function step() {
+      const r = scrollEl?.getBoundingClientRect();
+      if (scrollEl && r && drag.x >= r.left && drag.x < r.right) {
+        if (drag.y >= r.top && drag.y < r.top + 28) scrollEl.scrollTop -= 6;
+        else if (drag.y < r.bottom && drag.y >= r.bottom - 28) scrollEl.scrollTop += 6;
+      }
+      frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   const hostCount = $derived(hosts.list.hosts.length);
   const reviewCount = $derived(hosts.list.review?.length ?? 0);
 
@@ -192,6 +238,10 @@
     }
   }
   const toggle = (name: string) => setShut([name], !isCollapsed(name));
+  /** A folder renamed: folded or open as it was. */
+  export function folderRenamed(from: string, to: string) {
+    if (choices[from] !== undefined) setShut([to], choices[from]);
+  }
 
   // Folding from the menus (SKEIN-36, ./sidebarFold): the groups open and shut with Expand All
   // and Collapse All; Pinned opens with Expand All and stays as it is with Collapse All.
@@ -251,7 +301,7 @@
     </div>
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scroll tk-scroll" oncontextmenu={(e) => !e.defaultPrevented && sideMenu(e, [])}>
+  <div class="scroll tk-scroll" bind:this={scrollEl} oncontextmenu={(e) => !e.defaultPrevented && sideMenu(e, foldermenu?.(null) ?? [])}>
     {#if hosts.loaded && hosts.list.hosts.length === 0}
       <p class="empty">No hosts yet. Add one with + below, or connect with {mod}K: an alias or user@host:port.</p>
     {/if}
@@ -310,11 +360,12 @@
     {#each groups as g (g.name)}
       {@const shut = isCollapsed(g.name)}
       {@const gm = meta(g.name)}
-      <section>
+      <section class="tk-side-group" class:tk-drop-here={dropFolder === g.name} data-folder={g.name} use:folderZone={g.name}>
         <button
           class="tk-side-heading"
           onclick={() => toggle(g.name)}
-          oncontextmenu={(e) => sideMenu(e, foldEntries({ expand: shut, collapse: !shut }, () => setShut([g.name], false), () => setShut([g.name], true)))}
+          oncontextmenu={(e) =>
+            sideMenu(e, [...foldEntries({ expand: shut, collapse: !shut }, () => setShut([g.name], false), () => setShut([g.name], true)), ...(foldermenu?.(g.name) ?? [])])}
           aria-expanded={!shut}
           title={g.name}
         >
@@ -346,6 +397,8 @@
               ><Icon name="info" size={13} /></button
             >
           </div>
+        {:else}
+          <p class="no-hosts">No hosts: drag one here</p>
         {/each}
         </div>
         {/if}
@@ -540,6 +593,12 @@
     font-family: var(--font-mono);
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .no-hosts {
+    margin: 0 4px;
+    padding: 3px 8px 3px 27px; /* under the hosts' names */
+    color: var(--text-tertiary);
+    font-size: 11px;
   }
   .empty,
   .warning {

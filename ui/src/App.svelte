@@ -32,12 +32,13 @@
   import { addressOf, isOn, tunnels, waitWords, type TunnelData, type TunnelInfo } from '$lib/tunnels.svelte';
   import PaneMenu from './lib/PaneMenu.svelte';
   import { withAll, type MenuItem } from './lib/sidebarFold';
+  import { menuPath, underHome, type LocalPaths } from './lib/localPaths';
   import HostEditor from '$lib/HostEditor.svelte';
   import SyncReview from '$lib/SyncReview.svelte';
   import SplitPicker from '$lib/SplitPicker.svelte';
   import { confirmAction, setAsker, type Question as DialogQuestion } from '$lib/dialog';
   import type { Command } from '$lib/palette';
-  import { hosts, routeLine, runsHere, type FtpParams, type Host, type Kind } from '$lib/hosts.svelte';
+  import { hosts, NO_FOLDER, routeLine, runsHere, type FtpParams, type Host, type Kind } from '$lib/hosts.svelte';
   import { paintInterface, setMode, ui, watchInterface } from '$lib/interface.svelte';
   import { watchCustomSchemes } from '$lib/customSchemes.svelte';
   import { layoutMove } from '$lib/motion.svelte';
@@ -114,7 +115,7 @@
   let hostsOpen = $state(stored('skein.hostsOpen', '1') === '1');
   let infoHost = $state<Host | null>(null);
   /** The ssh config editor: `{ host: null }` adds a host. */
-  let editing = $state<{ host: Host | null; kind?: Kind } | null>(null);
+  let editing = $state<{ host: Host | null; kind?: Kind; folder?: string | null } | null>(null);
   /** The sync's review sheet (SKEIN-40). */
   let reviewOpen = $state(false);
 
@@ -129,6 +130,7 @@
       { label: 'New Command…', run: () => (editing = { host: null, kind: 'command' }) },
       // A file host (SKEIN-41): opens as a Files tab.
       { label: 'New FTP Host…', run: () => (editing = { host: null, kind: 'ftp' }) },
+      { label: 'New Folder…', rule: true, run: () => void newFolder() },
       { label: 'Quick Connect…', hint: `${mod}K`, run: () => openConnect() },
       ...(review ? [{ label: `Review Changes (${review})…`, rule: true, run: () => (reviewOpen = true) }] : []),
       {
@@ -137,6 +139,82 @@
         run: () => void invoke('store_sync_now').catch((e) => console.error('store_sync_now failed:', e)),
       },
       { label: 'Connections Settings…', run: () => openSettings('connections') },
+    ];
+  }
+
+  // ----- Folders (SKEIN-62): kept in Skein, `~/.ssh/config` never written -----
+
+  let hostList: HostList | undefined = $state();
+
+  /** Asks for a folder's name until `use` takes it (its error is shown) or the user cancels. */
+  async function askFolder(title: string, text: string, ok: string, value: string, use: (name: string) => Promise<unknown>) {
+    for (let said = text; ; ) {
+      const name = await ask({ title, text: said, input: true, value, ok });
+      if (name === null) return;
+      try {
+        return await use(name);
+      } catch (e) {
+        said = e instanceof Error ? e.message : String(e);
+        value = name;
+      }
+    }
+  }
+  const newFolder = () => askFolder('New Folder', 'It stays in the list while it is empty.', 'Create', '', (name) => invoke('folder_create', { name }));
+  function moveHost(h: Host, folder: string | null) {
+    void hosts.move(h, folder).catch((e) => say(`${h.alias} was not moved: ${e}`));
+  }
+  /** Move to Folder ▸: the folders, the one it is in marked. */
+  function moveItems(h: Host): MenuItem[] {
+    const names = hosts.folderNames();
+    const row = (label: string, folder: string | null): MenuItem => ({
+      label: `${h.group === folder ? '✓ ' : ''}${label}`,
+      disabled: h.group === folder,
+      run: () => moveHost(h, folder),
+    });
+    return [
+      row('None', null),
+      ...names.map((n, i) => ({ ...row(n, n), rule: i === 0 })),
+      {
+        label: 'New Folder…',
+        rule: true,
+        run: () =>
+          void askFolder(`Move ${h.title ?? h.alias} to a New Folder`, 'The name of the folder.', 'Move', '', async (name) => {
+            await invoke('folder_create', { name });
+            await hosts.move(h, name.trim());
+          }),
+      },
+      ...(h.moved
+        ? [{ label: 'Follow the SSH Config', rule: true, run: () => void invoke('conn_follow', { id: h.id }).catch((e) => say(`${h.alias} was not moved: ${e}`)) }]
+        : []),
+    ];
+  }
+  /** A folder heading's own entries, or (null) the space's under the list. */
+  function folderItems(name: string | null): MenuItem[] {
+    const make = { label: 'New Folder…', run: () => void newFolder() };
+    if (name === null) return [make];
+    const here = { label: 'New Host Here…', rule: true, run: () => (editing = { host: null, folder: name === NO_FOLDER ? null : name }) };
+    if (name === NO_FOLDER) return [here, make];
+    const count = hosts.list.hosts.filter((h) => h.group === name).length;
+    return [
+      here,
+      make,
+      {
+        label: 'Rename Folder…',
+        rule: true,
+        run: () =>
+          void askFolder(`Rename “${name}”`, 'In Skein only: headings in ~/.ssh/config stay as they are.', 'Rename', name, async (to) => {
+            const now = await invoke<string>('folder_rename', { name, to });
+            hostList?.folderRenamed(name, now);
+          }),
+      },
+      {
+        label: count ? 'Delete Folder…' : 'Delete Folder',
+        run: async () => {
+          const [what, them] = count === 1 ? ['Its host moves', 'it'] : [`Its ${count} hosts move`, 'them'];
+          if (count && (await ask({ title: `Delete the folder “${name}”?`, text: `${what} to “${NO_FOLDER}”. No host is deleted, and ~/.ssh/config stays as it is. The folder’s own settings (warning, look, macros) no longer apply to ${them}.`, input: false, ok: 'Delete Folder' })) === null) return;
+          await invoke('folder_delete', { name }).catch((e) => say(`Not deleted: ${e}`));
+        },
+      },
     ];
   }
 
@@ -890,7 +968,7 @@
 
   // A host's right-click menu (the host list; Pin / Unpin: theme-kit TK11, owner 2026-12-13).
   let hostMenu = $state<{ host: Host; x: number; y: number } | null>(null);
-  function hostMenuItems(h: Host) {
+  function hostMenuItems(h: Host, x: number, y: number) {
     const pinned = hosts.isPinned(h.alias);
     // Expand All / Collapse All after, as every sidebar menu (SKEIN-36).
     return withAll([
@@ -911,6 +989,7 @@
                 ]),
           ]),
       { label: pinned ? 'Unpin' : 'Pin', rule: true, run: () => (pinned ? hosts.unpin(h.alias) : hosts.pin(h.alias)) },
+      ...(h.id ? [{ label: 'Move to Folder', hint: '▸', run: () => (sideMenu = { items: moveItems(h), x, y }) }] : []),
       { label: 'Details and Settings…', run: () => (infoHost = h) },
     ]);
   }
@@ -980,7 +1059,8 @@
           items.push({ label: 'Copy user@host', rule: true, run: () => void clipboardWrite(user ? `${user}@${host}` : host) });
           items.push({ label: 'Copy the ssh Command', run: () => void clipboardWrite(sshCommand(target)) });
         }
-        if (t.remoteCwd) items.push({ label: 'Show in Files', rule: true, run: () => toggleFiles(true) });
+        if (t.kind === 'local') items.push(...folderEntries(barLocal));
+        else if (t.remoteCwd) items.push({ label: 'Show in Files', rule: true, run: () => toggleFiles(true) });
         const h = hostOf(t);
         if (h) items.push({ label: 'Details and Settings…', rule: !t.remoteCwd, run: () => (infoHost = h) });
         return items;
@@ -1020,17 +1100,77 @@
       updates.showOffered();
       return;
     }
-    const items = barMenuItems(kind);
-    if (items.length) sideMenu = { items, x: at.x, y: at.y };
+    const open = () => {
+      const items = barMenuItems(kind);
+      if (items.length) sideMenu = { items, x: at.x, y: at.y };
+    };
+    const t = tabs.current;
+    const pane = t ? panes[t.key] : undefined;
+    if (kind === 'host' && t?.kind === 'local' && pane) {
+      void pane.localPaths().then((local) => {
+        barLocal = local;
+        open();
+      });
+    } else open();
   }
+  /** The folder of the local tab whose menu the title bar opens (SKEIN-61). */
+  let barLocal: LocalPaths | null = null;
 
   // The right-click menu of a terminal or a tab (SKEIN-5).
-  let paneMenu = $state<{ key: number; x: number; y: number; selection: string } | null>(null);
+  let paneMenu = $state<{ key: number; x: number; y: number; selection: string; local: LocalPaths | null } | null>(null);
   const openMenu = $derived(paneMenu && tabs.tabs.some((t) => t.key === paneMenu!.key) ? paneMenu : null);
 
   function showPaneMenu(key: number, x: number, y: number) {
     tabs.focusTab(key);
-    paneMenu = { key, x, y, selection: panes[key]?.selection() ?? '' };
+    const selection = panes[key]?.selection() ?? '';
+    const open = (local: LocalPaths | null) => (paneMenu = { key, x, y, selection, local });
+    const pane = panes[key];
+    if (tabs.byKey(key)?.kind !== 'local' || !pane) {
+      open(null);
+      return;
+    }
+    // A local tab's menu names its folder and the path under the pointer (SKEIN-61): asked first,
+    // so the menu does not grow under the pointer; a slow disk does not keep it from opening.
+    const asked = ++menuAsked;
+    const late = new Promise<null>((r) => setTimeout(() => r(null), 250));
+    void Promise.race([pane.localPaths({ x, y }), late]).then((local) => {
+      if (asked === menuAsked) open(local);
+    });
+  }
+  let menuAsked = 0;
+
+  // A local tab's folder and paths (SKEIN-61).
+  const showIn = os === 'mac' ? 'Show in Finder' : 'Show in the File Manager';
+  function showLocal(path: string, inside: boolean) {
+    void invoke('local_show', { path, inside }).catch((e) => say(`Not shown: ${e}`));
+  }
+  function folderEntries(local: LocalPaths | null): MenuItem[] {
+    const cwd = local?.cwd;
+    if (!cwd) return [];
+    return [
+      { label: 'Copy Current Path', hint: menuPath(underHome(cwd, local.home), 28), rule: true, run: () => void clipboardWrite(cwd) },
+      { label: os === 'mac' ? 'Show Current Folder in Finder' : 'Show Current Folder in the File Manager', run: () => showLocal(cwd, true) },
+    ];
+  }
+  function pathEntries(local: LocalPaths | null): MenuItem[] {
+    const path = local?.path;
+    if (!path) return [];
+    return [
+      { label: menuPath(underHome(path, local.home)), rule: true, disabled: true, run: () => {} },
+      { label: 'Copy Full Path', run: () => void clipboardWrite(path) },
+      { label: showIn, run: () => showLocal(path, false) },
+      ...(local.mayOpen ? [{ label: 'Open', run: () => void invoke('local_open', { path }).catch((e) => say(`Not opened: ${e}`)) }] : []),
+    ];
+  }
+  /** The title bar's folder was clicked: the Files panel, or for a local tab Finder. */
+  async function showFolder() {
+    const t = tabs.current;
+    if (t?.kind !== 'local') {
+      toggleFiles(true);
+      return;
+    }
+    const cwd = (await panes[t.key]?.localPaths())?.cwd;
+    if (cwd) showLocal(cwd, true);
   }
   function closePaneMenu(refocus: boolean) {
     paneMenu = null;
@@ -1061,7 +1201,7 @@
       .catch((e) => say(`Not opened in Kairo: ${e}`));
   }
 
-  function menuItems(m: { key: number; selection: string }) {
+  function menuItems(m: { key: number; selection: string; local: LocalPaths | null }) {
     // A Files tab has no terminal: its menu is the tab's own (SKEIN-41).
     const kind = tabs.byKey(m.key)?.kind;
     if (kind === 'files' || kind === 'replay') return [{ label: 'Close', hint: `${mod}W`, run: () => closeTab(m.key) }];
@@ -1071,6 +1211,8 @@
       { label: 'Paste', hint: `${mod}V`, run: () => void clipboardRead().then((text) => panes[m.key]?.pasteText(text)) },
       // As Kairo's group (SKEIN-50). ⌘A is xterm's own on macOS; on Linux Ctrl+A is the shell's.
       { label: 'Select All', hint: os === 'mac' ? '⌘A' : undefined, run: () => panes[m.key]?.selectAll() },
+      ...pathEntries(m.local),
+      ...folderEntries(m.local),
       { label: 'Save Selection as Macro…', rule: true, disabled: !m.selection.trim(), run: () => selectionAsMacro(m.key, m.selection) },
       panes[m.key]?.recording()
         ? { label: 'Stop Recording', run: () => panes[m.key]?.stopRecording() }
@@ -1609,7 +1751,7 @@
       update={updates.offered?.version ?? null}
       mode={ui.titleBar}
       onmenu={showBarMenu}
-      onfiles={() => toggleFiles(true)}
+      onfiles={() => void showFolder()}
     />
     </div>
 
@@ -1688,7 +1830,7 @@
   </header>
 
   <div class="body">
-  <HostList open={hostsOpen} {mod} {version} sessions={runningSessions} {openCounts} onconnect={(h) => connectHost(h)} oninfo={(h) => (infoHost = h)} onlocal={newLocalTab} onadd={(x, y) => (sideMenu = { items: addMenuItems(), x, y })} onreview={() => (reviewOpen = true)}
+  <HostList bind:this={hostList} foldermenu={folderItems} onmove={moveHost} open={hostsOpen} {mod} {version} sessions={runningSessions} {openCounts} onconnect={(h) => connectHost(h)} oninfo={(h) => (infoHost = h)} onlocal={newLocalTab} onadd={(x, y) => (sideMenu = { items: addMenuItems(), x, y })} onreview={() => (reviewOpen = true)}
     ondrag={dragHost} onmenu={(h, x, y) => (hostMenu = { host: h, x, y })}
     ontunnelmenu={(t, x, y) => (tunnelMenu = { t, x, y })} onaddtunnel={() => editTunnel(null)}
     onsidemenu={(items, x, y) => (sideMenu = { items, x, y })} />
@@ -1921,7 +2063,7 @@
         <PaneMenu
           x={hostMenu.x}
           y={hostMenu.y}
-          items={hostMenuItems(hostMenu.host)}
+          items={hostMenuItems(hostMenu.host, hostMenu.x, hostMenu.y)}
           onclose={(refocus) => {
             hostMenu = null;
             if (refocus) void tick().then(focusTerminal);
@@ -2086,6 +2228,7 @@
       <HostEditor
         host={editing.host}
         initialKind={editing.kind}
+        initialFolder={editing.folder}
         onclose={() => {
           editing = null;
           infoHost = null;

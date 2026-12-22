@@ -1,7 +1,7 @@
 {
   "name": "skein-ui",
   "private": true,
-  "version": "0.4.11",
+  "version": "0.4.12",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +12,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --threshold error --output human"
   },
   "dependencies": {
-    "@krosis/theme-kit": "file:vendor/krosis-theme-kit-0.9.0.tgz",
+    "@krosis/theme-kit": "file:vendor/krosis-theme-kit-0.9.1.tgz",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
     "@tauri-apps/plugin-notification": "^2.8.1",

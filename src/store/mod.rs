@@ -14,6 +14,7 @@
 //! P1-P2 keep a folder as a name (the config's groups, or one typed for a Skein host); per-host
 //! settings, pins and tunnels stay in hosts.toml and tunnels.toml, keyed by name (decision 4).
 
+pub mod folders;
 pub mod sync;
 
 use rusqlite::{params, OptionalExtension};
@@ -394,6 +395,7 @@ impl Store {
                 )
                 .map_err(err)?;
         }
+        self.folder_tables()?;
         self.clear_file_folder()
     }
 
@@ -538,6 +540,9 @@ impl Store {
 
     /// Sets the owner and state; `file` and `line` with them (none for a Skein-only host).
     pub fn set_link(&self, id: &str, owner: Owner, state: LinkState, file: Option<&str>, line: Option<i64>) -> Result<(), String> {
+        if owner != Owner::Config {
+            self.settle_folder(id)?;
+        }
         self.db
             .execute(
                 "UPDATE ssh_link SET owner = ?2, state = ?3, file = ?4, line = ?5 WHERE connection_id = ?1",
@@ -677,7 +682,10 @@ impl Store {
     /// Every connection as TOML (names of secrets only, no history).
     pub fn export_toml(&self) -> Result<String, String> {
         let list = self.list()?;
-        let file = ExportFile { version: 1, connection: list.iter().map(Exported::from).collect() };
+        let folders = self.folders()?;
+        // Each host's folder as the list shows it (a config host's last heading is in `folder`).
+        let connection = list.iter().map(|c| Exported { folder: folders.of(c, c.folder.as_deref()), ..Exported::from(c) }).collect();
+        let file = ExportFile { version: 1, folders: folders.all(std::iter::empty()), connection };
         let body = toml::to_string_pretty(&file).map_err(err)?;
         Ok(format!(
             "# Skein's connections, exported {}. Import… in Settings › Connections merges them by id.\n# A config host's ssh fields are a copy: its block in ~/.ssh/config is what counts.\n\n{body}",
@@ -693,6 +701,13 @@ impl Store {
             return Err(format!("export version {} is not known to this Skein", file.version));
         }
         let mut report = ImportReport::default();
+        for f in &file.folders {
+            match folders::clean(Some(f)) {
+                Ok(Some(f)) => self.add_folder(&f)?,
+                Ok(None) => {}
+                Err(e) => report.skipped.push(e),
+            }
+        }
         for c in file.connection {
             if !crate::connect::KINDS.contains(&c.kind.as_str()) {
                 report.skipped.push(format!("{}: kind {} is not known to this Skein", c.name, c.kind));
@@ -770,6 +785,9 @@ pub struct ImportReport {
 #[derive(Serialize, Deserialize)]
 struct ExportFile {
     version: u32,
+    /// The folders made in Skein, empty ones too (SKEIN-62).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<String>,
     #[serde(default)]
     connection: Vec<Exported>,
 }

@@ -938,6 +938,47 @@ pub fn rename_host(path: &Path, old: &str, new: &str) -> Result<(), String> {
     write_private(path, &out)
 }
 
+/// A folder of the list renamed (SKEIN-62): its `[group.<name>]` settings go with it, unless the
+/// new name has its own. When the group also takes hosts another way (its `match` patterns, a
+/// host's tag: `tagged`, from the ssh config's), it stays for them and the new name gets a copy
+/// without the patterns. Returns whether the old name is still in use that way.
+pub fn rename_group(path: &Path, old: &str, new: &str, tagged: bool) -> Result<bool, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(tagged),
+        Err(e) => return Err(e.to_string()),
+    };
+    let s = Settings::parse(&text)?;
+    let patterns = s.groups.iter().any(|(n, g)| n.eq_ignore_ascii_case(old) && !g.patterns.is_empty());
+    let tagged = tagged || s.hosts.values().any(|h| h.tags.iter().flatten().any(|t| t.eq_ignore_ascii_case(old)));
+    let shared = patterns || tagged;
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let Some(groups) = doc.get_mut("group").and_then(|g| g.as_table_mut()) else { return Ok(shared) };
+    let key = |groups: &toml_edit::Table, name: &str| groups.iter().map(|(k, _)| k.to_string()).find(|k| k.eq_ignore_ascii_case(name));
+    let Some(from) = key(groups, old) else { return Ok(shared) };
+    // The new name has settings of its own, or only its case changes while the group stays: a second
+    // group of that name would apply twice.
+    if key(groups, new).is_some_and(|k| k != from || shared) {
+        return Ok(shared);
+    }
+    let mut item = if shared { groups.get(&from).cloned() } else { groups.remove(&from) }.expect("found above");
+    if shared {
+        if let Some(t) = item.as_table_like_mut() {
+            t.remove("match");
+        }
+        // The comment above the group stays with the group.
+        if let Some(t) = item.as_table_mut() {
+            t.decor_mut().set_prefix("\n");
+        }
+    }
+    // The table keeps its position in the file: of two groups of one host, the later one wins.
+    groups.insert(new, item);
+    let out = doc.to_string();
+    Settings::parse(&out)?;
+    write_private(path, &out)?;
+    Ok(shared)
+}
+
 /// Sets (or, with `None`, removes) one `[app]` setting: `appearance`, `accent`, `window_opacity`
 /// (0-100 in steps of 5), `text_strength` (1-5), `title_bar` (`TITLE_BARS`), `download_dir` (an
 /// absolute path) or `macro_bar` (`MACRO_BARS`). The two numbers are written as integers.
@@ -1661,5 +1702,30 @@ palette = { 3 = "#000000", 300 = "#000000", 208 = "#ff8700" }
         rename_host(&p, "nope", "other").unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
         rename_host(&dir.path().join("none.toml"), "a", "b").unwrap();
+    }
+
+    #[test]
+    fn a_renamed_folder_takes_its_group_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("hosts.toml");
+        let read = || Settings::load(&p).unwrap();
+        let names = |s: &Settings| s.groups.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+        assert!(!rename_group(&p, "Lab", "Home", false).unwrap(), "no file: nothing to do");
+        std::fs::write(&p, "# mine\n[group.Lab]\nwarn = true\n\n# live ones\n[group.prod]\nmatch = [\"prod-*\"]\nwarn = true\n").unwrap();
+        assert!(!rename_group(&p, "lab", "Home", false).unwrap());
+        assert_eq!(names(&read()), ["Home", "prod"]);
+        assert!(std::fs::read_to_string(&p).unwrap().starts_with("# mine"));
+        // A group with patterns keeps taking its hosts; the folder's new name has a copy.
+        assert!(rename_group(&p, "prod", "Live", false).unwrap());
+        let s = read();
+        assert_eq!(names(&s), ["Home", "prod", "Live"]);
+        assert_eq!(std::fs::read_to_string(&p).unwrap().matches("# live ones").count(), 1);
+        assert!(s.groups.iter().find(|(n, _)| n == "Live").unwrap().1.patterns.is_empty());
+        // Only the case, of a group that stays: no second one.
+        assert!(rename_group(&p, "prod", "Prod", false).unwrap());
+        assert_eq!(names(&read()), ["Home", "prod", "Live"]);
+        // The new name's own settings are not replaced.
+        rename_group(&p, "Home", "Live", false).unwrap();
+        assert!(names(&read()).contains(&"Home".to_string()));
     }
 }

@@ -5004,7 +5004,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "skein"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5037,7 +5037,7 @@ dependencies = [
 
 [[package]]
 name = "skein-gui"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "block2 0.6.2",
  "fontdb",

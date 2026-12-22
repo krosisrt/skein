@@ -10,13 +10,12 @@
    */
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { Segmented } from '@krosis/theme-kit/svelte';
+  import { Combobox, Segmented } from '@krosis/theme-kit/svelte';
   import {
     blockLines,
     commandLine,
     envText,
     ftpUrl,
-    groupHosts,
     hosts,
     joinWords,
     parseEnv,
@@ -30,7 +29,12 @@
     type SshFields,
   } from './hosts.svelte';
 
-  let { host = null, initialKind = 'ssh', onclose }: { host?: Host | null; initialKind?: Kind; onclose: () => void } = $props();
+  let {
+    host = null,
+    initialKind = 'ssh',
+    initialFolder = null,
+    onclose,
+  }: { host?: Host | null; initialKind?: Kind; /** A new host's folder (New Host Here…). */ initialFolder?: string | null; onclose: () => void } = $props();
 
   const FIELDS = [
     { key: 'HostName', field: 'hostName', label: 'Address', placeholder: '10.0.0.5 or box.example.net' },
@@ -85,7 +89,7 @@
   let busy = $state(false);
   let first: HTMLInputElement | undefined = $state();
 
-  const folders = $derived(groupHosts(hosts.list.hosts).map((g) => g.name).filter((n) => n !== 'Hosts'));
+  const folders = $derived(hosts.folderNames());
 
   onMount(() => {
     if (host) {
@@ -120,6 +124,7 @@
       }
     } else {
       kind = initialKind;
+      folder = initialFolder ?? '';
       keep = hosts.writes ? 'config' : 'skein';
     }
     first?.focus();
@@ -221,8 +226,9 @@
       (values[f.key] ?? '').trim() || null,
     ]),
   );
-  /** A host Skein wrote into the config: its folder is Skein's own (SKEIN-60), saved with no diff. */
-  const folderMoved = $derived(host?.owner === 'written' && folder.trim() !== (host.group ?? ''));
+  /** The folder is Skein's to keep, for a host of the ssh config too (SKEIN-60, SKEIN-62): saved
+   *  with no diff. */
+  const folderMoved = $derived(!!host?.id && folder.trim() !== (host.group ?? ''));
   async function saveFolder() {
     if (host && folderMoved) await invoke('conn_update', { edit: { id: host.id, folder: folder.trim() } });
   }
@@ -407,13 +413,10 @@
             <textarea bind:value={envLines} rows="3" placeholder="NAME=value, one a line" spellcheck="false" autocomplete="off"></textarea>
           </label>
         {/if}
-        {#if !host || host.owner !== 'config'}
-          <label>
+        {#if !host || host.id}
+          <label class="folder">
             <span>Folder</span>
-            <input bind:value={folder} list="host-folders" placeholder="none" spellcheck="false" autocomplete="off" />
-            <datalist id="host-folders">
-              {#each folders as g (g)}<option value={g}></option>{/each}
-            </datalist>
+            <Combobox bind:value={folder} options={folders} none="None" placeholder="none" />
           </label>
         {/if}
         {#if !host && kind === 'ssh'}
@@ -443,7 +446,7 @@
         {:else if own}
           <p class="hint">Kept in Skein only. Its details have <b>Also Write to ~/.ssh/config…</b></p>
         {:else}
-          <p class="hint">An empty field removes that line. Other lines of the block stay as they are.</p>
+          <p class="hint">An empty field removes that line. Other lines of the block stay as they are. The folder is Skein's: the ssh config is not changed for it.</p>
         {/if}
         {#if needsWriting && !hosts.writes}
           <p class="off">
@@ -494,6 +497,11 @@
     align-items: center;
     gap: 8px;
     color: var(--text-tertiary);
+  }
+  .folder {
+    --tk-field: var(--bg-sidebar);
+    --tk-line: var(--border-subtle);
+    --tk-fg: var(--text-primary);
   }
   .keep > :global(.tk-seg) {
     justify-self: start;
