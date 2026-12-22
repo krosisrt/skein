@@ -101,5 +101,7 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts'],
+    // Vitest empties stylesheets otherwise, ?raw included: accentText.test.ts reads them.
+    css: true,
   },
 });

@@ -638,7 +638,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    color: var(--accent);
+    color: var(--accent-line);
   }
   .trigger .when {
     color: var(--text-secondary);

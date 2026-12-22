@@ -835,8 +835,8 @@
     min-width: 120px;
   }
   .keycap.recording {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: var(--accent-line);
+    color: var(--accent-line);
   }
   .steps-title {
     margin: 10px 0 0;

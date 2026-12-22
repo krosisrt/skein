@@ -560,7 +560,7 @@
     flex: none;
     display: grid;
     place-items: center;
-    color: var(--accent);
+    color: var(--accent-line);
   }
   /* The details button: Lucide's info at 13 px, shown while the row is hovered. */
   .info {

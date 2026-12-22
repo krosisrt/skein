@@ -635,7 +635,7 @@
     font-size: 12px;
   }
   .files.drop {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--accent-line);
     outline-offset: -2px;
   }
   header {
@@ -830,7 +830,7 @@
     border: none;
     background: none;
     padding: 0;
-    color: var(--accent);
+    color: var(--accent-line);
     font: inherit;
     font-size: 11px;
     text-decoration: underline;
