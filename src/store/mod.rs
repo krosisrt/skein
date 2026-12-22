@@ -394,7 +394,25 @@ impl Store {
                 )
                 .map_err(err)?;
         }
-        Ok(())
+        self.clear_file_folder()
+    }
+
+    /// Up to 0.4.10 a host in `config.d/skein.conf` was filed under "skein", the file's name
+    /// (SKEIN-60): cleared once, so a folder given that name later stays. Noted in a table of its
+    /// own, not in the schema's version, so an older Skein still opens the store.
+    fn clear_file_folder(&self) -> Result<(), String> {
+        const FIX: &str = "skein-file-folder";
+        let tx = self.db.unchecked_transaction().map_err(err)?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS applied_fix (name TEXT PRIMARY KEY)").map_err(err)?;
+        if tx.execute("INSERT OR IGNORE INTO applied_fix (name) VALUES (?1)", [FIX]).map_err(err)? == 1 {
+            tx.execute(
+                "UPDATE connection SET folder = NULL WHERE folder = 'skein' AND kind = 'ssh'
+                 AND id IN (SELECT connection_id FROM ssh_link WHERE owner IN ('written', 'skein'))",
+                [],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)
     }
 
     /// Every connection, in the order they were added.
@@ -900,6 +918,29 @@ mod tests {
         assert_eq!(f.port, None);
         assert_eq!(f.user.as_deref(), Some("me"));
         assert_eq!(f.options().iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["HostName", "User", "ProxyJump"]);
+    }
+
+    #[test]
+    fn the_folder_named_after_skeins_file_is_cleared_once() {
+        let s = Store::memory();
+        let add = |name: &str, owner, folder: &str| {
+            let c = s.insert(&new(name, "x"), owner, LinkState::InStep, None, None).unwrap();
+            s.set_folder(&c.id, Some(folder)).unwrap();
+        };
+        add("synced", Owner::Written, "skein");
+        add("kept", Owner::Skein, "skein");
+        add("filed", Owner::Written, "Lab");
+        add("theirs", Owner::Config, "skein");
+        let folder = |name: &str| s.by_name(name).unwrap().unwrap().folder;
+        // As a store from 0.4.10: the fix not noted yet.
+        s.db.execute_batch("DROP TABLE applied_fix").unwrap();
+        s.migrate().unwrap();
+        assert_eq!((folder("synced"), folder("kept")), (None, None));
+        assert_eq!((folder("filed").as_deref(), folder("theirs").as_deref()), (Some("Lab"), Some("skein")));
+        // A folder the user names so afterwards stays.
+        s.set_folder(&s.by_name("synced").unwrap().unwrap().id, Some("skein")).unwrap();
+        s.migrate().unwrap();
+        assert_eq!(folder("synced").as_deref(), Some("skein"));
     }
 
     #[test]

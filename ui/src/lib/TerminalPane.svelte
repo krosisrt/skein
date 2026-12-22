@@ -550,6 +550,7 @@
   async function connect() {
     cancelReconnect();
     ended = false;
+    macroError = ''; // the last session's
     unacked = 0;
     tab.logFailed = false;
     tab.state = 'starting';
@@ -629,6 +630,7 @@
 
   function onExit(exit: Exit) {
     ended = true;
+    running?.stop.abort(SESSION_ENDED);
     tab.state = endState(tab.kind, exit);
     tab.endText = endMessage(tab.state, exit);
     const close = os === 'mac' ? '⌘W' : 'Ctrl+Shift+W';
@@ -793,6 +795,13 @@
   let macros = $state<Macro[]>([]);
   let running = $state<{ name: string; stop: AbortController } | null>(null);
   let macroError = $state('');
+  /** Why a macro was stopped, when it was not the user. */
+  const SESSION_ENDED = 'the session has ended';
+  // The bar closed from the toolbar closes in every tab: a macro's old error (often a session
+  // that ended) no longer holds it open in the others. A later error still shows.
+  $effect(() => {
+    if (!showBar) macroError = '';
+  });
   let sessionUser = '';
   const outputListeners = new Set<(text: string) => void>();
 
@@ -956,7 +965,7 @@
               if (!trigger) confirmedSecrets.add(name);
             }
             await flushInput();
-            if (tab.sessionId === null) throw new MacroError('the session has ended');
+            if (stop.signal.aborted || tab.sessionId === null) throw new MacroError('the session has ended');
             // What the screen shows of a secret is not known here: the next Enter is not held.
             macroLine = '';
             await invoke('session_send_secret', { id: tab.sessionId, name });
@@ -969,7 +978,7 @@
         stop.signal,
       );
     } catch (e) {
-      macroError = e instanceof Error ? e.message : String(e);
+      macroError = stop.signal.reason === SESSION_ENDED ? `${m.name}: ${SESSION_ENDED}` : e instanceof Error ? e.message : String(e);
     } finally {
       running = null;
       takeFocus();
@@ -1291,7 +1300,7 @@
       {:else if running}
         <span class="running">▶ {running.name}…</span>
         <button class="tk-btn" onclick={() => running?.stop.abort()}>Stop</button>
-      {:else}
+      {:else if showBar}
         {#each macros.filter((m) => m.bar) as m (m.name)}
           {@const icon = m.icon && ui.macroBar !== 'label' && iconNode(m.icon) ? m.icon : null}
           <button
@@ -1305,7 +1314,7 @@
             {#if !icon || ui.macroBar !== 'icon'}<span style:color={icon ? null : (m.color ?? null)}>{m.name}</span>{/if}
           </button>
         {:else}
-          {#if showBar}<span class="none">No macros on the bar for this host: Settings › Macros, “Show on the bar”.</span>{/if}
+          <span class="none">No macros on the bar for this host: Settings › Macros, “Show on the bar”.</span>
         {/each}
       {/if}
       {#if macroError}

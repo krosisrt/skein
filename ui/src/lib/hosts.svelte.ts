@@ -286,7 +286,8 @@ export interface HostGroup {
   hosts: Host[];
 }
 
-/** Hosts in groups, in config order; hosts with no group first, under "Hosts". */
+/** Hosts in groups, in config order; hosts with no group first, under "Hosts", wherever they
+ *  are saved (SKEIN-60: a group never says where a host is kept; its details do). */
 export function groupHosts(hosts: Host[]): HostGroup[] {
   const groups: HostGroup[] = [];
   for (const h of hosts) {

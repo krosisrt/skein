@@ -132,6 +132,7 @@ export async function runMacro(m: Macro, io: MacroIO, signal?: AbortSignal): Pro
       if ('send' in step) {
         const parts = await resolveSend(step.send, io);
         if (parts === null) throw new MacroError(`${m.name}: cancelled`);
+        stopped(); // while a question was open
         mark = seen.length;
         for (const part of parts) {
           if ('secret' in part) await io.sendSecret(part.secret);
@@ -164,7 +165,17 @@ export async function runMacro(m: Macro, io: MacroIO, signal?: AbortSignal): Pro
           wake = null;
         }
       } else {
-        await new Promise((r) => setTimeout(r, step.sleep * 1000));
+        // A stop (or the session's end) does not wait for the pause to pass.
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(t);
+            signal?.removeEventListener('abort', done);
+            resolve();
+          };
+          const t = setTimeout(done, step.sleep * 1000);
+          signal?.addEventListener('abort', done);
+        });
+        stopped();
       }
     }
   } finally {

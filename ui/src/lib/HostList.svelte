@@ -336,7 +336,7 @@
               <span class="name" style:color={h.textColor || null}>{h.title ?? h.alias}</span>
               {#if needsReview(h)}<span class="review-mark" aria-label={stateText(h)}><LucideIcon name="triangle-alert" size={11} /></span>{/if}
               {#if kindTag(h.kind, h.params)}<span class="kind-tag" class:plain={kindTag(h.kind, h.params) === 'FTP'} title={kindTag(h.kind, h.params) === 'FTP' ? 'FTP: unencrypted, kept in Skein' : `${kindTag(h.kind, h.params)}: kept in Skein`}>{kindTag(h.kind, h.params)}</span>
-              {:else if h.owner === 'skein' && !isMissing(h)}<span class="own-mark" title="In Skein only (not in ~/.ssh/config)"><LucideIcon name="database" size={10} /></span>{/if}
+              {/if}
               {#if tunnels.runningHosts.has(h.alias)}<span class="tunnel-mark" title="Tunnels running"><Icon name="tunnel" size={11} /></span>{/if}
               {#if openCounts[h.alias]}
                 <span class="tk-badge" title="{openCounts[h.alias]} open {openCounts[h.alias] === 1 ? 'tab' : 'tabs'}">{openCounts[h.alias]}</span>
@@ -494,13 +494,6 @@
     font-size: 9px;
     line-height: 13px;
     letter-spacing: 0.04em;
-  }
-  /* A host kept in Skein only: a small mark, dim (Show Sources is for later). */
-  .own-mark {
-    flex: none;
-    display: grid;
-    place-items: center;
-    color: var(--text-tertiary);
   }
   /* Dimmed as Pinned's missing rows (theme-kit .tk-side-pinned .tk-missing), in the groups too. */
   .tk-side-row.tk-missing {

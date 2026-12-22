@@ -79,6 +79,24 @@ describe('runMacro', () => {
     setTimeout(() => ac.abort(), 20);
     await expect(run).rejects.toThrow(/stopped/);
   });
+  it('a stop ends a pause at once, and nothing more is sent', async () => {
+    const { io, sent } = fakeIO({});
+    const ac = new AbortController();
+    const run = runMacro({ ...pg, steps: [{ sleep: 60 }, { send: 'x' }] }, io, ac.signal);
+    setTimeout(() => ac.abort(), 20);
+    await expect(run).rejects.toThrow(/stopped/);
+    expect(sent).toEqual([]);
+  });
+  it('stopped while its question is open, it sends nothing', async () => {
+    const { io, sent } = fakeIO({});
+    const ac = new AbortController();
+    const ask = async () => {
+      ac.abort();
+      return 'answer';
+    };
+    await expect(runMacro({ ...pg, steps: [{ send: '{{ask:x}}' }] }, { ...io, ask }, ac.signal)).rejects.toThrow(/stopped/);
+    expect(sent).toEqual([]);
+  });
   it('sends secrets through their own call', async () => {
     const { io, sent } = fakeIO({});
     await runMacro({ name: 's', bar: false, steps: [{ send: 'sudo -i\\r' }, { sleep: 0 }, { send: '{{secret:x}}\\r' }] }, io);

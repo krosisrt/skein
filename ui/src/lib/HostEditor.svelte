@@ -214,6 +214,19 @@
     }
   }
 
+  /** The block's lines changed in the form, for a host in the ssh config. */
+  const lineEdits = $derived(
+    FIELDS.filter((f) => (values[f.key] ?? '').trim() !== (initial[f.key] ?? '').trim()).map((f): [string, string | null] => [
+      f.key,
+      (values[f.key] ?? '').trim() || null,
+    ]),
+  );
+  /** A host Skein wrote into the config: its folder is Skein's own (SKEIN-60), saved with no diff. */
+  const folderMoved = $derived(host?.owner === 'written' && folder.trim() !== (host.group ?? ''));
+  async function saveFolder() {
+    if (host && folderMoved) await invoke('conn_update', { edit: { id: host.id, folder: folder.trim() } });
+  }
+
   async function submit() {
     error = check();
     if (error) return;
@@ -248,15 +261,16 @@
         });
         onclose();
       } else {
-        const edits = FIELDS.filter((f) => (values[f.key] ?? '').trim() !== (initial[f.key] ?? '').trim()).map((f) => [
-          f.key,
-          (values[f.key] ?? '').trim() || null,
-        ]);
-        if (edits.length === 0) {
-          error = 'Nothing changed.';
+        if (lineEdits.length === 0) {
+          if (!folderMoved) {
+            error = 'Nothing changed.';
+            return;
+          }
+          await saveFolder();
+          onclose();
           return;
         }
-        plan = await invoke('ssh_plan_edit', { alias: host.alias, edits });
+        plan = await invoke('ssh_plan_edit', { alias: host.alias, edits: lineEdits });
       }
     } catch (e) {
       error = String(e);
@@ -272,6 +286,7 @@
     try {
       await invoke('ssh_apply', { id: plan.id });
       plan = null;
+      await saveFolder();
       onclose();
     } catch (e) {
       error = String(e);
@@ -292,7 +307,7 @@
   }
 
   const title = $derived(!host ? 'New Connection' : own ? `Edit ${host.alias}` : `Edit ${host.alias} in the ssh config`);
-  const needsWriting = $derived((!host && kind === 'ssh' && keep === 'config') || (!!host && !own));
+  const needsWriting = $derived((!host && kind === 'ssh' && keep === 'config') || (!!host && !own && !(folderMoved && lineEdits.length === 0)));
   const sshLike = $derived(kind === 'ssh' || kind === 'mosh');
 </script>
 
@@ -395,7 +410,7 @@
         {#if !host || host.owner !== 'config'}
           <label>
             <span>Folder</span>
-            <input bind:value={folder} list="host-folders" placeholder="none" spellcheck="false" autocomplete="off" disabled={!!host && !own} />
+            <input bind:value={folder} list="host-folders" placeholder="none" spellcheck="false" autocomplete="off" />
             <datalist id="host-folders">
               {#each folders as g (g)}<option value={g}></option>{/each}
             </datalist>

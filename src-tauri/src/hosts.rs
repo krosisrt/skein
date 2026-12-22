@@ -392,8 +392,11 @@ impl Hosts {
             .iter()
             .map(|h| {
                 let label = h.meta.get("title").cloned().unwrap_or_else(|| h.alias.clone());
-                let id = conns.iter().find(|c| c.name == h.alias).map(|c| c.id.clone());
-                serde_json::json!({ "alias": h.alias, "group": h.group, "label": label, "id": id, "kind": "ssh" })
+                let c = conns.iter().find(|c| c.name == h.alias);
+                let id = c.map(|c| c.id.clone());
+                // As the sidebar: a host Skein owns is in its folder.
+                let group = c.filter(|c| c.owner != Owner::Config).and_then(|c| c.folder.clone()).or_else(|| h.group.clone());
+                serde_json::json!({ "alias": h.alias, "group": group, "label": label, "id": id, "kind": "ssh" })
             })
             .collect();
         for c in conns.iter().filter(|c| !config.hosts.iter().any(|h| h.alias == c.name)) {
@@ -463,7 +466,7 @@ pub fn hosts_list(state: State<'_, Hosts>) -> HostList {
                 Some(c) if c.owner == Owner::Skein => view(entry_of(c), Some(c)),
                 _ => {
                     let mut e = h.clone();
-                    // A written host's folder is Skein's (the dialog's), not the file's name.
+                    // A written host's folder is Skein's (the dialog's).
                     if let Some(f) = c.filter(|c| c.owner == Owner::Written).and_then(|c| c.folder.clone()) {
                         e.group = Some(f);
                     }

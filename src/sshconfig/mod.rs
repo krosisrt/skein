@@ -454,8 +454,12 @@ fn is_block_marker(comment: &str) -> bool {
     t.starts_with(">>>") || t.starts_with("<<<")
 }
 
-/// `config.d/prod.conf` → "prod".
+/// `config.d/prod.conf` → "prod". Skein's own file is no group: where a host is saved says
+/// nothing about where it belongs (SKEIN-60).
 fn file_group(path: &Path) -> Option<String> {
+    if path.ends_with(write::SKEIN_FILE) {
+        return None;
+    }
     let stem = path.file_stem()?.to_str()?;
     (!stem.is_empty()).then(|| stem.to_string())
 }
@@ -540,6 +544,18 @@ Host *
         assert_eq!(c.patterns[0].patterns, ["*"]);
         assert_eq!(c.files, [cfg]);
         assert!(c.warnings.is_empty());
+    }
+
+    #[test]
+    fn skeins_own_file_is_no_group_but_its_headings_are() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ssh = tmp.path();
+        let cfg = write(ssh, "config", "Include config.d/*.conf\n");
+        write(ssh, "config.d/skein.conf", "Host nas\n## Lab\nHost web1\n");
+        write(ssh, "config.d/work.conf", "Host db-1\n");
+        let c = load(&cfg, ssh);
+        let got: Vec<(&str, Option<&str>)> = c.hosts.iter().map(|h| (h.alias.as_str(), h.group.as_deref())).collect();
+        assert_eq!(got, [("nas", None), ("web1", Some("Lab")), ("db-1", Some("work"))]);
     }
 
     #[test]
