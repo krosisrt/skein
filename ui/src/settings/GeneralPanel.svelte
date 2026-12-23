@@ -11,6 +11,7 @@
   import { SettingRow, SettingsSection } from '@krosis/theme-kit/svelte';
   import { flashSaved } from '$lib/saved.svelte';
   import { platform } from '$lib/platform';
+  import type { SystemUpdates } from '$lib/updates.svelte';
 
   interface Resolved {
     key: string;
@@ -23,6 +24,9 @@
    *  it says false). macOS only: the only release that carries an update. */
   const updatesHere = platform(navigator.userAgent) === 'mac';
   let checkUpdates = $state(true);
+  /** Linux: the system updates Skein while it is closed (SKEIN-64); said, when it does. */
+  let system = $state<SystemUpdates | null>(null);
+  if (!updatesHere) invoke<SystemUpdates>('update_system').then((s) => (system = s)).catch(() => {});
 
   /** Where Download saves (SKEIN-43): a chosen folder, or the system's Downloads. */
   interface DownloadDir {
@@ -208,6 +212,10 @@
       <SettingRow label="Check for updates automatically" for="g-updates" hint="After Skein starts and then once a day; a new version shows in the title bar. Skein › Check for Updates… asks at any time.">
         <input id="g-updates" type="checkbox" checked={checkUpdates} onchange={(e) => void setCheckUpdates(e.currentTarget.checked)} />
       </SettingRow>
+    </SettingsSection>
+  {:else if system?.managed}
+    <SettingsSection title="Updates">
+      <p class="hint">{system.update ? `Skein ${system.update.version} is ready: it installs within a few minutes of closing Skein.` : 'New versions install by themselves, while Skein is closed. The title bar says when one is waiting.'}</p>
     </SettingsSection>
   {/if}
 

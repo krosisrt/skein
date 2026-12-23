@@ -2,8 +2,8 @@
 //! ⌘K, ⌘F…) for its tabs, so the menu holds only the app (with Check for Updates…, SKEIN-57, as
 //! Kairo's), File › New Window (⌘N, SKEIN-19; the family's, STYLE.md "Windows"), Edit and Window
 //! items. Edit's Copy and Paste send the native copy and paste events, which xterm.js handles
-//! (paste then goes through the multi-line check in the UI). Linux has no menu bar (decorations
-//! are off).
+//! (paste then goes through the multi-line check in the UI). Linux has no menu bar: the page
+//! has the menu behind a button in its header (ui/src/lib/appMenu.ts, SKEIN-63).
 
 /// File › New Window's id (and the Dock menu's, SKEIN-19).
 pub const NEW_WINDOW: &str = "new-window";

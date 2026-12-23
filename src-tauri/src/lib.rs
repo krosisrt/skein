@@ -1,6 +1,7 @@
 //! skein's Tauri app: the window, and (from M1) the commands and the session registry
 //! (docs/DESIGN.md §3). Everything that does not need a window lives in the `skein` crate.
 
+mod apt;
 mod appearance;
 pub mod cli;
 mod connections;
@@ -92,6 +93,9 @@ fn open_settings(app: tauri::AppHandle, section: Option<String>) -> Result<(), S
         .resizable(false);
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).transparent(true);
+    // Elsewhere the page's own header has the close button (SKEIN-63).
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
     let window = builder.build().map_err(|e| e.to_string())?;
     appearance::apply_saved_material(&app, &window);
     Ok(())
@@ -145,7 +149,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(windows::saved_state()).build())
         .plugin(tauri_plugin_notification::init())
         // New versions from the GitHub releases (updates.rs, SKEIN-57); its settings are in
         // tauri.conf.json.
@@ -179,6 +183,9 @@ pub fn run() {
             // release with an update archive).
             #[cfg(target_os = "macos")]
             updates::start_background_checks(app.handle().clone());
+            // Linux: the system installs a new version (apt.rs); the windows only say that one waits.
+            #[cfg(target_os = "linux")]
+            apt::start_background_checks(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -254,10 +261,12 @@ pub fn run() {
             windows::window_drop_tab,
             windows::window_sessions,
             windows::quit_confirm,
+            windows::quit_app,
             windows::quit_cancel,
             updates::update_check,
             updates::update_install,
             updates::update_restart,
+            apt::update_system,
             macrofiles::macros_list,
             macrofiles::macro_save,
             macrofiles::macro_delete,

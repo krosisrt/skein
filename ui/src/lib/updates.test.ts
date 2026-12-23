@@ -16,6 +16,7 @@ const backend = {
   check: vi.fn<UpdateBackend['check']>(),
   install: vi.fn<UpdateBackend['install']>(),
   restart: vi.fn(async () => {}),
+  system: vi.fn<UpdateBackend['system']>(async () => ({ managed: false, update: null })),
   onAvailable: listener<UpdateInfo>('update-available'),
   onMenuCheck: listener('menu-check-updates'),
   onProgress: listener<UpdateProgress>('update-progress'),
@@ -174,5 +175,34 @@ describe('the download’s words', () => {
     expect(downloadFraction(5, 20)).toBe(0.25);
     expect(downloadFraction(30, 20)).toBe(1);
     expect(downloadFraction(5, null)).toBe(0);
+  });
+});
+
+describe('a version the system installs (Linux, SKEIN-64)', () => {
+  const waiting: UpdateInfo = { version: '1.0.1', current: '1.0.0', notes: '', date: null, waits: true };
+
+  it('is offered by the chip, which stays after the dialog closes', () => {
+    emit('update-available', waiting);
+    updates.showOffered();
+    expect(updates.step).toEqual({ kind: 'available', info: waiting });
+    updates.close();
+    expect(updates.step).toEqual({ kind: 'closed' });
+    expect(updates.offered).toEqual(waiting);
+  });
+
+  it('is never installed from here', async () => {
+    emit('update-available', waiting);
+    updates.showOffered();
+    await updates.install();
+    expect(backend.install).not.toHaveBeenCalled();
+    expect(updates.step.kind).toBe('available');
+  });
+
+  it('is asked for when a window opens', async () => {
+    stop();
+    updates.offered = null;
+    backend.system.mockResolvedValueOnce({ managed: true, update: waiting });
+    stop = await updates.listen();
+    await vi.waitFor(() => expect(updates.offered).toEqual(waiting));
   });
 });

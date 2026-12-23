@@ -198,12 +198,20 @@ pub fn build(app: &AppHandle, label: &str, init: WindowInit) -> tauri::Result<We
     Ok(window)
 }
 
+/// What is kept of a window between runs: everything but whether the system draws its frame. That is
+/// the app's choice (`build`), and a state saved by a version whose settings window had a frame
+/// would bring it back (as Kairo's, OCU-65).
+pub fn saved_state() -> tauri_plugin_window_state::StateFlags {
+    use tauri_plugin_window_state::StateFlags;
+    StateFlags::all() & !StateFlags::DECORATIONS
+}
+
 /// tauri-plugin-window-state only writes its file on a clean exit, so a crash or a kill loses the
 /// sizes. Kairo's answer (oculus windows.rs): save shortly after a move or a resize, one write for
 /// the flood of events a drag makes.
 fn save_geometry_on_change(window: &WebviewWindow) {
     use std::sync::Arc;
-    use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+    use tauri_plugin_window_state::AppHandleExt;
 
     let handle = window.app_handle().clone();
     let pending = Arc::new(AtomicBool::new(false));
@@ -223,7 +231,7 @@ fn save_geometry_on_change(window: &WebviewWindow) {
             // windows' frames, which the main thread answers; from a worker it deadlocks (Kairo).
             let inner = handle.clone();
             let _ = handle.run_on_main_thread(move || {
-                let _ = inner.save_window_state(StateFlags::all());
+                let _ = inner.save_window_state(saved_state());
             });
         });
     });
@@ -386,6 +394,15 @@ fn app_bundle(exe: &std::path::Path) -> Option<PathBuf> {
         return None;
     }
     contents.parent().map(std::path::Path::to_path_buf)
+}
+
+/// Quit chosen in the page's menu (Linux, SKEIN-63): asked once for every window's connected
+/// terminals, as the menu bar's Quit is on macOS; with nothing to ask, it exits.
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    if request_quit(&app) {
+        app.exit(0);
+    }
 }
 
 /// The question was answered Quit (or Restart): end every session and exit, or restart into the

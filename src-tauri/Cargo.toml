@@ -1,6 +1,6 @@
 [package]
 name = "skein-gui"
-version = "0.4.13"
+version = "1.0.1"
 edition = "2021"
 description = "skein: desktop SSH client (the Tauri app)"
 publish = false

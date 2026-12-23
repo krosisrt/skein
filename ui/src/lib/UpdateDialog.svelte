@@ -6,6 +6,7 @@
    * .tk-dialog-box, .tk-progress; STYLE.md "Dialogs and popovers"), as Kairo's.
    */
   import { tick } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import { fadeMotion } from '@krosis/theme-kit/svelte';
   import { downloadFraction, downloadText, updates } from './updates.svelte';
 
@@ -31,9 +32,16 @@
     }
   });
 
+  /** Quit, so that the waiting version installs; with several terminals open, asked first. */
+  function quit() {
+    updates.close();
+    void invoke('quit_app').catch((e) => console.error('quit:', e));
+  }
+
   /** Enter: the default button of the step, if it has one. */
   function primary() {
-    if (step.kind === 'available') void updates.install();
+    if (step.kind === 'available' && !step.info.waits) void updates.install();
+    else if (step.kind === 'available') updates.close();
     else if (step.kind === 'latest' || step.kind === 'installed' || step.kind === 'error') updates.close();
   }
 
@@ -80,6 +88,14 @@
       {:else if step.kind === 'latest'}
         <h2 id="update-title">Skein {step.version} is the latest version.</h2>
         <div class="tk-dialog-actions">
+          <button class="tk-btn tk-dialog tk-primary" onclick={() => updates.close()}>OK</button>
+        </div>
+      {:else if step.kind === 'available' && step.info.waits}
+        <!-- Linux: the system installs it, and only while Skein is closed. -->
+        <h2 id="update-title">Skein {step.info.version} is ready</h2>
+        <p class="update-line">You have {step.info.current}. The new version installs by itself within a few minutes of closing every Skein window.</p>
+        <div class="tk-dialog-actions">
+          <button class="tk-btn tk-dialog" onclick={quit}>Quit Skein</button>
           <button class="tk-btn tk-dialog tk-primary" onclick={() => updates.close()}>OK</button>
         </div>
       {:else if step.kind === 'available'}

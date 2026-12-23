@@ -8,6 +8,7 @@
   import { fadeMotion } from '@krosis/theme-kit/svelte';
   import { emitTo, listen } from '@tauri-apps/api/event';
   import { SettingsShell } from '@krosis/theme-kit/svelte';
+  import { platform } from '$lib/platform';
   import AboutPanel from './AboutPanel.svelte';
   import AppearancePanel from './AppearancePanel.svelte';
   import GeneralPanel from './GeneralPanel.svelte';
@@ -99,6 +100,13 @@
     question?.resolve(ok ? question.value : null);
     question = null;
   }
+  /** Linux: no system frame, so the header has the close button (SKEIN-63). */
+  const mac = platform(navigator.userAgent) === 'mac';
+  async function closeWindow() {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().close();
+  }
+
   function onKey(e: KeyboardEvent) {
     if (question && e.key === 'Escape') {
       e.preventDefault();
@@ -110,7 +118,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="win">
-  <SettingsShell {sections} pinned={about} bind:selected={section} saved={savedNote.on} label="Settings sections">
+  <SettingsShell {sections} pinned={about} bind:selected={section} saved={savedNote.on} label="Settings sections" onclose={mac ? undefined : closeWindow}>
     {#snippet panel(_id)}
     {#if section === 'general'}
       <GeneralPanel />

@@ -18,6 +18,14 @@ export interface UpdateInfo {
   notes: string;
   /** The day it was published, `YYYY-MM-DD`. */
   date: string | null;
+  /** Linux: the system installs it once Skein is closed (src-tauri/src/apt.rs). */
+  waits?: boolean;
+}
+
+/** Linux: whether the system looks after Skein's updates, and the version waiting (apt.rs). */
+export interface SystemUpdates {
+  managed: boolean;
+  update: UpdateInfo | null;
 }
 
 /** How much of an update has come, in bytes; `total` is null when the server did not say. */
@@ -69,6 +77,8 @@ export interface UpdateBackend {
   install(): Promise<void>;
   /** Restart into the update just installed, asking as Quit asks. */
   restart(): Promise<void>;
+  /** What the system knows of a new version (Linux); nothing on macOS. */
+  system(): Promise<SystemUpdates>;
   /** The daily check found a new version (every window). */
   onAvailable(f: (info: UpdateInfo) => void): Promise<Off>;
   /** Skein › Check for Updates…, aimed at this window. */
@@ -100,6 +110,10 @@ const tauriBackend: UpdateBackend = {
   async restart() {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('update_restart');
+  },
+  async system() {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<SystemUpdates>('update_system');
   },
   async onAvailable(f) {
     const { listen } = await import('@tauri-apps/api/event');
@@ -169,13 +183,14 @@ export class UpdateStore {
   /** Later, OK, Cancel or Escape. Later puts the offered update off, so its chip goes too. */
   close(): void {
     if (this.busy) return;
-    if (this.step.kind === 'available') this.offered = null;
+    // One the system installs (Linux) keeps its chip: it is there until Skein is closed.
+    if (this.step.kind === 'available' && !this.step.info.waits) this.offered = null;
     this.step = { kind: 'closed' };
   }
 
   /** Install and Restart. */
   async install(): Promise<void> {
-    if (this.step.kind !== 'available') return;
+    if (this.step.kind !== 'available' || this.step.info.waits) return;
     const info = this.step.info;
     this.offered = null;
     this.step = { kind: 'downloading', info, downloaded: 0, total: null };
@@ -224,6 +239,8 @@ export class UpdateStore {
       await b.onInstalling(() => this.installing()),
       await b.onRestartCancelled(() => this.restartCancelled()),
     ];
+    // Linux: a window that opens asks once; the backend tells it again every ten minutes.
+    void b.system().then((s) => { if (s?.update) this.available(s.update); }).catch(() => {});
     return () => offs.forEach((off) => off());
   }
 }

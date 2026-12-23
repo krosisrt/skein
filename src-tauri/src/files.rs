@@ -456,6 +456,16 @@ pub async fn files_upload_pick(window: WebviewWindow, app: AppHandle, files: Sta
     files_upload(window, app, files, host, dir, paths, Exists::Keep).await.map(Some)
 }
 
+/// The system's Downloads folder. A Linux desktop without xdg-user-dirs names none ("unknown path",
+/// SKEIN-64): then `~/Downloads`, as browsers do.
+fn system_downloads(app: &AppHandle) -> Result<PathBuf, String> {
+    downloads_or_home(app.path().download_dir().ok(), app.path().home_dir().ok())
+}
+
+fn downloads_or_home(named: Option<PathBuf>, home: Option<PathBuf>) -> Result<PathBuf, String> {
+    named.or_else(|| home.map(|h| h.join("Downloads"))).ok_or_else(|| "this system has no home folder".to_string())
+}
+
 /// Where Download saves (SKEIN-43): `[app] download_dir` when one is chosen, else the system's
 /// Downloads folder. A chosen folder that is not there (a disk unplugged) is an error, never a
 /// silent save somewhere else.
@@ -469,7 +479,7 @@ fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
                 Err(format!("the download folder {} is not there: choose another in Settings › General, or go back to Downloads", p.display()))
             }
         }
-        None => app.path().download_dir().map_err(|e| e.to_string()),
+        None => system_downloads(app),
     }
 }
 
@@ -495,7 +505,7 @@ pub fn files_download_dir(app: AppHandle) -> Result<DownloadDir, String> {
     match app.state::<Hosts>().settings().ok().and_then(|s| s.app.download_dir) {
         Some(p) => Ok(DownloadDir { missing: !std::path::Path::new(&p).is_dir(), shown: shown(&p), path: p, chosen: true }),
         None => {
-            let p = app.path().download_dir().map_err(|e| e.to_string())?.display().to_string();
+            let p = system_downloads(&app)?.display().to_string();
             Ok(DownloadDir { shown: shown(&p), path: p, chosen: false, missing: false })
         }
     }
@@ -725,6 +735,14 @@ pub fn reveal(p: &std::path::Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_go_under_the_home_when_the_system_names_no_folder() {
+        let home = || Some(std::path::PathBuf::from("/home/me"));
+        assert_eq!(super::downloads_or_home(None, home()).unwrap(), std::path::PathBuf::from("/home/me/Downloads"));
+        assert_eq!(super::downloads_or_home(Some("/data/dl".into()), home()).unwrap(), std::path::PathBuf::from("/data/dl"));
+        assert!(super::downloads_or_home(None, None).is_err());
+    }
 
     #[test]
     fn a_typed_ftp_address_becomes_its_fields() {

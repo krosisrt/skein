@@ -8,7 +8,7 @@
   import { linesToConfirm, preview } from '$lib/paste';
   import { broadcastTargets, handedOffSessions, tabs, type PaneRef, type Tab, type TabKind } from '$lib/tabs.svelte';
   import { parse as parseWorkspace, serialize as serializeWorkspace, WORKSPACE_KEY, type SavedTab } from '$lib/workspace';
-  import { layoutOf, restorePanes, serializePanes, type Hit, type LayoutName, type Rect, type Side } from '@krosis/theme-kit';
+  import { LAYOUTS, layoutOf, restorePanes, serializePanes, type Hit, type LayoutName, type Rect, type Side } from '@krosis/theme-kit';
   import HostList from '$lib/HostList.svelte';
   import HostInfo from '$lib/HostInfo.svelte';
   import Palette from '$lib/Palette.svelte';
@@ -38,11 +38,12 @@
   import SplitPicker from '$lib/SplitPicker.svelte';
   import { confirmAction, setAsker, type Question as DialogQuestion } from '$lib/dialog';
   import type { Command } from '$lib/palette';
+  import { appMenu } from '$lib/appMenu';
   import { hosts, NO_FOLDER, routeLine, runsHere, type FtpParams, type Host, type Kind } from '$lib/hosts.svelte';
   import { paintInterface, setMode, ui, watchInterface } from '$lib/interface.svelte';
   import { watchCustomSchemes } from '$lib/customSchemes.svelte';
   import { layoutMove } from '$lib/motion.svelte';
-  import { beginDrag, drag as kitDrag, fadeMotion, heightMotion, Segmented, SplitButton, SplitView, TabRow, type DragSource, type Verdict } from '@krosis/theme-kit/svelte';
+  import { AppMenu, beginDrag, drag as kitDrag, fadeMotion, heightMotion, Segmented, SplitButton, SplitView, TabRow, WindowButtons, type DragSource, type Verdict } from '@krosis/theme-kit/svelte';
   import type { InterfaceMode } from '@krosis/theme-kit';
   import { listTabs, needsConfirm, withCwd, type ControlRun } from '$lib/control';
   import type { Macro } from '$lib/macros';
@@ -1649,7 +1650,7 @@
   async function onBarMouseDown(e: MouseEvent) {
     if (e.button !== 0) return;
     // Buttons, tabs and the connect box keep their own behaviour.
-    if ((e.target as HTMLElement).closest('button, input, [role="tab"]')) return;
+    if ((e.target as HTMLElement).closest('button, input, [role="tab"], .tk-winbtns, .tk-menu')) return;
 
     const now = performance.now();
     const isDouble =
@@ -1667,15 +1668,60 @@
     }
   }
 
-  async function windowAction(action: 'minimize' | 'toggleMaximize' | 'close') {
+  async function windowAction(action: 'minimize' | 'toggleMaximize' | 'close' | 'fullscreen') {
     try {
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
-      await getCurrentWindow()[action]();
+      const w = getCurrentWindow();
+      if (action === 'fullscreen') await w.setFullscreen(!(await w.isFullscreen()));
+      else await w[action]();
     } catch (err) {
       console.error(`Window ${action} failed:`, err);
     }
   }
 
+
+  // ----- Linux: the menu behind the header's button (SKEIN-63; lib/appMenu.ts) -----
+  const MENU_LAYOUTS = LAYOUT_NAMES.map((name) => ({ name, label: LAYOUTS[name].label }));
+  const menuGroups = $derived(
+    os === 'mac'
+      ? []
+      : appMenu(
+          {
+            tab: !!tabs.current,
+            hosts: hostsOpen,
+            files: filesOpen,
+            logs: logsOpen,
+            macroBar,
+            macroList: macrosOpen,
+            broadcast: tabs.broadcast,
+            layout: layoutOf(tabs.model.tree),
+          },
+          MENU_LAYOUTS,
+          runMenuItem,
+        ),
+  );
+  /** Entries that are one of the shortcuts' actions; the rest are palette commands or below. */
+  const MENU_ACTIONS: Record<string, Action> = {
+    connect: { type: 'palette' },
+    'close-tab': { type: 'closeTab' },
+    copy: { type: 'copy' },
+    paste: { type: 'paste' },
+    find: { type: 'find' },
+    files: { type: 'files' },
+  };
+  function runMenuItem(id: string) {
+    const action = MENU_ACTIONS[id];
+    if (action) void run(action);
+    else if (id === 'close-window') void windowAction('close');
+    else if (id === 'quit') void invoke('quit_app').catch((e) => say(`Could not quit: ${e}`));
+    else if (id === 'fullscreen') void windowAction('fullscreen');
+    else if (id === 'minimise') void windowAction('minimize');
+    else if (id === 'maximise') void windowAction('toggleMaximize');
+    else if (id === 'about') openSettings('about');
+    else commands.find((c) => c.id === id)?.run();
+  }
+  /** F10 is the terminal's (htop, mc) while it has the focus. */
+  const menuKeyFree = () => !document.activeElement?.closest('.xterm') && !document.querySelector('.tk-backdrop');
 
   const stateLabel: Record<string, string> = {
     idle: 'not connected yet: click to connect',
@@ -1741,6 +1787,14 @@
     style:--bar-warn={barWarn?.colour ?? null}
     onmousedown={onBarMouseDown}
   >
+    {#if os !== 'mac'}
+      <WindowButtons
+        onclose={() => void windowAction('close')}
+        onminimise={() => void windowAction('minimize')}
+        onmaximise={() => void windowAction('toggleMaximize')}
+      />
+      <AppMenu groups={menuGroups} keyboard="f10" allowkey={menuKeyFree} />
+    {/if}
     <div class="bar-side bar-left">
     <!-- The tabs are in each pane now (SKEIN-18). The bar's middle says where you are, what
          runs there and what needs you (SKEIN-44); Appearance › Interface › Title bar. -->
@@ -1812,20 +1866,6 @@
         {/if}
       {/each}
     </div>
-
-    {#if os !== 'mac'}
-      <div class="window-buttons">
-        <button class="win-btn" aria-label="Minimise" title="Minimise" onclick={() => windowAction('minimize')}>
-          <Icon name="minimize" size={14} />
-        </button>
-        <button class="win-btn" aria-label="Maximise" title="Maximise" onclick={() => windowAction('toggleMaximize')}>
-          <Icon name="maximize" size={12} />
-        </button>
-        <button class="win-btn close" aria-label="Close" title="Close" onclick={() => windowAction('close')}>
-          <Icon name="close" size={14} />
-        </button>
-      </div>
-    {/if}
     </div>
   </header>
 
@@ -2437,36 +2477,11 @@
   }
 
 
-  .actions,
-  .window-buttons {
+  .actions {
     display: flex;
     align-items: center;
     gap: 2px;
     flex-shrink: 0;
-  }
-  .window-buttons {
-    margin-left: 6px;
-    padding-left: 8px;
-    border-left: 1px solid var(--border-divider);
-  }
-  .win-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 22px;
-    background: transparent;
-    color: var(--text-tertiary);
-    border: none;
-    border-radius: 5px;
-  }
-  .win-btn:hover {
-    background: var(--bg-item-hover);
-    color: var(--text-primary);
-  }
-  .win-btn.close:hover {
-    background: var(--danger);
-    color: var(--text-primary);
   }
 
   .body {
