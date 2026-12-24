@@ -182,12 +182,19 @@ export function runsText(kind: Kind | null | undefined, p: Host['params']): stri
   return [l.shell ? joinWords([l.shell]) : '$SHELL', joinWords(l.args ?? ['-l']), l.cwd ? `in ${l.cwd}` : ''].filter(Boolean).join(' ');
 }
 
-/** A heading's `#: group` line (DESIGN §4a). */
+/** A folder's look and settings: hosts.toml's over its heading's `#: group` line (DESIGN §4a, §5). */
 export interface GroupMeta {
   name: string;
   icon: string | null;
   color: string | null;
   collapsed: boolean;
+  /** What the ssh config says: a reset goes back to it. */
+  configIcon: string | null;
+  configColor: string | null;
+  /** The `[group]` table of hosts.toml its settings are written to. */
+  group: string;
+  tint: number | null;
+  warn: boolean;
 }
 
 export interface HostList {
@@ -380,6 +387,12 @@ class HostStore {
 
   find(alias: string): Host | undefined {
     return this.list.hosts.find((h) => h.alias === alias || h.aliases.includes(alias));
+  }
+
+  /** A folder's look and settings, or undefined when it has none; a group's name has no case. */
+  folder(name: string | null | undefined): GroupMeta | undefined {
+    const n = name?.toLowerCase();
+    return n === undefined ? undefined : this.list.groupMeta.find((g) => g.name.toLowerCase() === n);
   }
 
   /** Every folder's name, in the list's order: the choices of a folder field or menu. */

@@ -64,6 +64,14 @@ export function tintedBackground(background: string, colour: string | null | und
   return groupTint(background, colour, Math.min(a, 0.5));
 }
 
+/** The tints Folder Settings and Host settings offer (`terminal_tint`, as a menu's values). */
+export const TINTS = [
+  { value: '', label: 'Off' },
+  { value: '0.04', label: 'Light (4 %)' },
+  { value: '0.08', label: 'Medium (8 %)' },
+  { value: '0.14', label: 'Strong (14 %)' },
+];
+
 /** A plain copy (also of a Svelte `$state` proxy, which structuredClone refuses). */
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;

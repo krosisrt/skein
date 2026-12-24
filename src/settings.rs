@@ -9,6 +9,7 @@
 //!
 //! Writes go through `toml_edit`, so the user's comments and layout are kept.
 
+use crate::sshconfig::{is_hex_colour, is_icon_name, GroupMeta};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -117,8 +118,37 @@ pub struct Group {
     /// Host name patterns (`prod-*`, `*.prod.example.net`).
     #[serde(rename = "match")]
     pub patterns: Vec<String>,
+    /// The folder's own look in the host list (Folder Settings): its icon and colour, over the
+    /// config heading's `#: group` line. Not `icon` and `tab_color`, which its hosts take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_color: Option<String>,
     #[serde(flatten)]
     pub layer: Layer,
+}
+
+impl Group {
+    /// The keys only a group has, beside [`Layer::KEYS`].
+    const KEYS: &'static [&'static str] = &["folder_icon", "folder_color"];
+}
+
+/// A folder as the host list and Folder Settings show it: hosts.toml's `[group.<name>]` over the
+/// config heading's `#: group` line (DESIGN §4a, §5).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderLook {
+    pub name: String,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub collapsed: bool,
+    /// What the ssh config says, which a reset goes back to.
+    pub config_icon: Option<String>,
+    pub config_color: Option<String>,
+    /// The `[group]` table its settings are written to: the folder's name, in the file's case.
+    pub group: String,
+    pub tint: Option<f64>,
+    pub warn: bool,
 }
 
 /// A scheme slot of the terminal colours (theme-kit `ContentColors`).
@@ -402,9 +432,9 @@ pub struct App {
     /// Shortcuts: each host stays in its group too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned: Vec<String>,
-    /// What the title bar shows (SKEIN-44): "full" (default: where you are, what runs, what needs
-    /// you), "session" (where and what only), "window" (the window's counts only) or "name"
-    /// (the session's name, as before).
+    /// What the title bar shows beside the search field (SKEIN-44, SKEIN-65): "full" (default: the
+    /// host and what needs you), "session" (the host only), "window" (the window's counts only) or
+    /// "name" (the session's name).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title_bar: Option<String>,
     /// Where Download (and a double-click in the Files panel) saves (SKEIN-43): a folder's full
@@ -506,6 +536,12 @@ impl Settings {
                     for (name, g) in groups {
                         let group: Group = g.try_into().map_err(|e: toml::de::Error| format!("[group.{name}]: {e}"))?;
                         warn_other(&group.layer, &format!("group.{name}"), &mut s.warnings);
+                        if let Some(i) = group.folder_icon.as_ref().filter(|i| !is_icon_name(i)) {
+                            s.warnings.push(format!("[group.{name}]: folder_icon = {i:?} is not an icon's name"));
+                        }
+                        if let Some(c) = group.folder_color.as_ref().filter(|c| !is_hex_colour(c)) {
+                            s.warnings.push(format!("[group.{name}]: folder_color = {c:?} is not a colour (#rrggbb)"));
+                        }
                         s.groups.push((name, group));
                     }
                 }
@@ -529,6 +565,49 @@ impl Settings {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
+    }
+
+    /// The look of every folder that has one, or settings: `headings` (the config's, under the
+    /// folders' names), then hosts.toml's other groups.
+    pub fn folder_looks(&self, headings: Vec<GroupMeta>) -> Vec<FolderLook> {
+        let mut out: Vec<FolderLook> = Vec::new();
+        for h in headings {
+            let look = FolderLook {
+                group: h.name.clone(),
+                icon: h.icon.clone(),
+                color: h.color.clone(),
+                collapsed: h.collapsed,
+                config_icon: h.icon,
+                config_color: h.color,
+                tint: self.defaults.terminal_tint,
+                warn: self.defaults.warn == Some(true),
+                name: h.name,
+            };
+            out.push(look);
+        }
+        // In file order: of two tables for one folder (they differ in case), the later wins.
+        for (name, g) in &self.groups {
+            if !out.iter().any(|l| l.name.eq_ignore_ascii_case(name)) {
+                out.push(FolderLook {
+                    name: name.clone(),
+                    tint: self.defaults.terminal_tint,
+                    warn: self.defaults.warn == Some(true),
+                    ..FolderLook::default()
+                });
+            }
+            for l in out.iter_mut().filter(|l| l.name.eq_ignore_ascii_case(name)) {
+                l.group = name.clone();
+                if let Some(i) = g.folder_icon.as_ref().filter(|i| is_icon_name(i)) {
+                    l.icon = Some(i.clone());
+                }
+                if let Some(c) = g.folder_color.as_ref().filter(|c| is_hex_colour(c)) {
+                    l.color = Some(c.clone());
+                }
+                l.tint = g.layer.terminal_tint.or(l.tint);
+                l.warn = g.layer.warn.unwrap_or(l.warn);
+            }
+        }
+        out
     }
 
     /// The groups that apply to a host, in file order.
@@ -641,6 +720,11 @@ pub fn set_host_value(path: &Path, alias: &str, key: &str, value: Option<&serde_
 /// As [`set_host_value`], for `[group.name]` (the group of a config heading, or one of
 /// hosts.toml's own): what every host of the group gets unless it says otherwise.
 pub fn set_group_value(path: &Path, group: &str, key: &str, value: Option<&serde_json::Value>) -> Result<(), String> {
+    match (key, value.map(|v| v.as_str().unwrap_or_default())) {
+        ("folder_icon", Some(v)) if !is_icon_name(v) => return Err(format!("folder_icon {v:?}: not an icon's name")),
+        ("folder_color", Some(v)) if !is_hex_colour(v) => return Err(format!("folder_color {v:?}: not a colour (#rrggbb)")),
+        _ => {}
+    }
     set_value(path, Some(("group", group)), key, value)
 }
 
@@ -760,7 +844,8 @@ fn to_item(key: &str, v: &serde_json::Value) -> Result<Option<toml_edit::Item>, 
 /// Sets (or removes) one key of `[host."alias"]` or `[group.name]` (`at`: the table and the
 /// name), or of `[defaults]` when `at` is None.
 fn set_value(path: &Path, at: Option<(&str, &str)>, key: &str, value: Option<&serde_json::Value>) -> Result<(), String> {
-    if !Layer::KEYS.contains(&key) {
+    let of_group = matches!(at, Some(("group", _))) && Group::KEYS.contains(&key);
+    if !Layer::KEYS.contains(&key) && !of_group {
         return Err(format!("unknown setting {key:?}"));
     }
     let text = match std::fs::read_to_string(path) {
@@ -1589,6 +1674,53 @@ palette = { 3 = "#000000", 300 = "#000000", 208 = "#ff8700" }
         assert!(set_app_value(&p, "macro_bar", Some("big")).is_err());
         set_app_value(&p, "macro_bar", None).unwrap();
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn a_folders_look_is_hosts_tomls_over_the_headings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("hosts.toml");
+        let heading = || {
+            let (icon, color) = (Some("box".to_string()), Some("#3584e4".to_string()));
+            vec![GroupMeta { name: "Lab".into(), icon, color, collapsed: true }]
+        };
+        std::fs::write(&p, "[group.lab]\nterminal_tint = 0.08\n").unwrap();
+        set_group_value(&p, "lab", "folder_color", Some(&json!("#c0392b"))).unwrap();
+        // A folder made in Skein has no heading: its table is enough.
+        set_group_value(&p, "Mine", "folder_color", Some(&json!("#2ec27e"))).unwrap();
+        set_group_value(&p, "Mine", "folder_icon", Some(&json!("cloud"))).unwrap();
+        let s = Settings::load(&p).unwrap();
+        assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+        let looks = s.folder_looks(heading());
+        assert_eq!(looks.len(), 2);
+        let lab = &looks[0];
+        assert_eq!((lab.name.as_str(), lab.group.as_str(), lab.collapsed), ("Lab", "lab", true));
+        assert_eq!((lab.icon.as_deref(), lab.color.as_deref()), (Some("box"), Some("#c0392b")));
+        assert_eq!(lab.config_color.as_deref(), Some("#3584e4"));
+        assert_eq!((lab.tint, lab.warn), (Some(0.08), false));
+        assert_eq!((looks[1].icon.as_deref(), looks[1].color.as_deref()), (Some("cloud"), Some("#2ec27e")));
+        // The folder's look is not its hosts'.
+        assert!(!s.resolve_with("gitea", Some("Mine"), &[]).iter().any(|r| r.key == "icon" || r.key.starts_with("folder_i")));
+        // Reset: the heading's colour again.
+        set_group_value(&p, "lab", "folder_color", None).unwrap();
+        assert_eq!(Settings::load(&p).unwrap().folder_looks(heading())[0].color.as_deref(), Some("#3584e4"));
+        // It goes along when the folder is renamed.
+        rename_group(&p, "Mine", "Ours", false).unwrap();
+        let ours = Settings::load(&p).unwrap().folder_looks(vec![]).into_iter().find(|l| l.name == "Ours").unwrap();
+        assert_eq!(ours.color.as_deref(), Some("#2ec27e"));
+    }
+
+    #[test]
+    fn a_folders_look_is_checked_and_only_a_groups() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("hosts.toml");
+        assert!(set_group_value(&p, "Lab", "folder_color", Some(&json!("red"))).is_err());
+        assert!(set_group_value(&p, "Lab", "folder_icon", Some(&json!("A b"))).is_err());
+        assert!(set_host_value(&p, "gitea", "folder_color", Some(&json!("#c0392b"))).is_err());
+        assert!(!p.exists());
+        let s = Settings::parse("[group.Lab]\nfolder_color = \"red\"\n").unwrap();
+        assert_eq!(s.warnings.len(), 1, "{:?}", s.warnings);
+        assert_eq!(s.folder_looks(vec![])[0].color, None);
     }
 
     #[test]

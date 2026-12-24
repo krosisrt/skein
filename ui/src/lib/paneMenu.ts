@@ -14,8 +14,8 @@ export function opensMenu(mouseTracking: string, shiftKey: boolean): boolean {
   return mouseTracking === 'none' || shiftKey;
 }
 
-/** The menu's corner: at the pointer, moved to stay inside the window. */
-export function placeMenu(at: { x: number; y: number }, menu: { w: number; h: number }, win: { w: number; h: number }) {
+/** The menu's corner: at the pointer (`up`: its lower corner there), moved to stay inside the window. */
+export function placeMenu(at: { x: number; y: number; up?: boolean }, menu: { w: number; h: number }, win: { w: number; h: number }) {
   const fit = (p: number, size: number, max: number) => Math.max(4, Math.min(p, max - size - 4));
-  return { x: fit(at.x, menu.w, win.w), y: fit(at.y, menu.h, win.h) };
+  return { x: fit(at.x, menu.w, win.w), y: fit(at.up ? at.y - menu.h : at.y, menu.h, win.h) };
 }

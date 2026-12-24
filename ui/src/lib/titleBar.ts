@@ -1,11 +1,12 @@
 /**
- * The title bar's middle (SKEIN-44, docs/mockups/TitleBar.html): where you are, what runs there
- * and whether anything else in the window needs you. The pure parts, tested in titleBar.test.ts:
- * the words it shows, the window's counts, and the ladder that trims it when the bar is narrow.
+ * The title bar and the status bar (SKEIN-44; SKEIN-65, docs/search-field/PLAN.md): the host, the
+ * field and what needs you on top; the folder and the running command below. The pure parts,
+ * tested in titleBar.test.ts: the words, the window's counts, and the two ladders that trim the
+ * bars when they are narrow.
  */
 
-/** `[app] title_bar`: everything (default), the session only, the window's counts only, or the
- *  session's name as before. */
+/** `[app] title_bar`, the top bar only: the host and the window's counts (default), the host
+ *  only, the counts only, or the session's name. The field and the status bar show in all. */
 export type TitleMode = 'full' | 'session' | 'window' | 'name';
 
 export function asTitleMode(v: unknown): TitleMode {
@@ -14,8 +15,14 @@ export function asTitleMode(v: unknown): TitleMode {
 
 // ----- Words -----
 
-/** Where a prompt ends: `$ `, `# `, `% `, `> `, `❯ `, as most do (notices' DEFAULT_PROMPT). */
-const PROMPT_END = /[$#%>❯]\s/;
+/** Where a prompt ends: `$ `, `# `, `% `, `> `, `❯ `, `➜ `, as most do (notices' DEFAULT_PROMPT). Not
+ *  `~ `, which can be the folder before the prompt's end (`~ ❯ ls`): TILDE_PROMPT. */
+const PROMPT_END = /[$#%>❯➜]\s/;
+/** oh-my-zsh's default theme, two spaces after the arrow: `➜  src git:(main) ✗ `. */
+const ARROW_PROMPT = /^(?:\(\S+\)\s+)?➜\s{2,}\S+\s+(?:git:\(\S*\)\s+(?:✗\s+)?)?/;
+/** A prompt that is only the folder, at home: `~ `, `user@web1 ~ `. Not when the prompt's end is still
+ *  to come (`~ ❯ ls`, `~ main ❯ ls`, `~ (main) > ls`); another `>` is the command's (`~ echo a > b`). */
+const TILDE_PROMPT = /^(?:\(\S+\)\s+)?(?:\S+@\S+\s+)?~\s+(?!\s|(?:.*\s)?[$#%❯➜]\s|(?:\([^)]*\)\s+)?>\s)/;
 
 /** The command without the prompt before it: the watch keeps the line as the screen showed it at
  *  Enter. `prompt` is the host's own (`prompt` in hosts.toml), matched up to its end. */
@@ -32,7 +39,7 @@ export function commandText(line: string, prompt: RegExp | null = null): string 
     }
     if (m && m[0] && m.index + m[0].length < text.length) return text.slice(m.index + m[0].length).trim();
   }
-  const m = PROMPT_END.exec(text);
+  const m = ARROW_PROMPT.exec(text) ?? TILDE_PROMPT.exec(text) ?? PROMPT_END.exec(text);
   return m ? text.slice(m.index + m[0].length).trim() : text;
 }
 
@@ -146,68 +153,132 @@ export function counts<T extends TabLike, U extends TunnelLike>(tabs: T[], tunne
 
 // ----- Trimming (owner, 2026-12-15: "condense, reduce, trim when needed") -----
 
-/**
- * What the bar shows at one step of the ladder. The left side: the warn label, user@host, the
- * folder, the running command. The right side: the chips (labels, icons with numbers, or one
- * merged chip). The host's name is never dropped: past the last step it ends in an ellipsis.
- */
-export interface Layout {
+/** A step back to something longer needs this to spare, so a clock that grows a digit or a pixel
+ *  of rounding cannot make a bar flicker between two steps. */
+export const SLACK = 12;
+
+/** The field's widths at rest: "Connect or run…", "Connect…", and 0, the magnifier among the
+ *  right-hand buttons. */
+export type FieldWidth = 220 | 150 | 0;
+
+/** What the top bar shows. The host's name is never dropped: past the last step it ends in an
+ *  ellipsis. */
+export interface BarLayout {
+  field: FieldWidth;
   pill: boolean;
   user: boolean;
-  path: 'full' | 'middle' | 'last' | 'none';
-  cmd: 'full' | 'time' | 'none';
   chips: 'full' | 'compact' | 'merged';
 }
 
-/** Least useful first: the folder's middle, the command's words, the chips' words, the folder
- *  down to its name, the user, the folder, the command, the chips into one, the warn label (the
- *  colour stays). */
-export const LADDER: readonly Layout[] = [
-  { pill: true, user: true, path: 'full', cmd: 'full', chips: 'full' },
-  { pill: true, user: true, path: 'middle', cmd: 'full', chips: 'full' },
-  { pill: true, user: true, path: 'middle', cmd: 'time', chips: 'full' },
-  { pill: true, user: true, path: 'middle', cmd: 'time', chips: 'compact' },
-  { pill: true, user: true, path: 'last', cmd: 'time', chips: 'compact' },
-  { pill: true, user: false, path: 'last', cmd: 'time', chips: 'compact' },
-  { pill: true, user: false, path: 'none', cmd: 'time', chips: 'compact' },
-  { pill: true, user: false, path: 'none', cmd: 'none', chips: 'compact' },
-  { pill: true, user: false, path: 'none', cmd: 'none', chips: 'merged' },
-  { pill: false, user: false, path: 'none', cmd: 'none', chips: 'merged' },
+/** The field gives way before the chips merge into one, the warn label goes or the host is cut.
+ *  With it the two sides are apart, and each takes its longest form that fits. */
+export const BAR_LADDER: readonly BarLayout[] = [
+  ...([220, 150] as const).flatMap((field): BarLayout[] => [
+    { field, pill: true, user: true, chips: 'full' },
+    { field, pill: true, user: true, chips: 'compact' },
+    { field, pill: true, user: false, chips: 'full' },
+    { field, pill: true, user: false, chips: 'compact' },
+  ]),
+  { field: 0, pill: true, user: true, chips: 'full' },
+  { field: 0, pill: true, user: true, chips: 'compact' },
+  { field: 0, pill: true, user: false, chips: 'compact' },
+  { field: 0, pill: true, user: false, chips: 'merged' },
+  { field: 0, pill: false, user: false, chips: 'merged' },
 ];
 
 /** The width of each piece as drawn (measured off screen), 0 for a piece that is not there. */
-export interface Widths {
+export interface BarWidths {
   pill: number;
-  /** The mark, the light and the host. */
+  /** The mark, the light and the host; or the session's name. */
   host: number;
   /** `user@` before the host. */
   user: number;
-  path: { full: number; middle: number; last: number };
-  cmd: { full: number; time: number };
   chips: { full: number; compact: number; merged: number };
   /** Between two pieces on one side. */
   gap: number;
-  /** At least this between the two sides. */
+  /** At least this between the two sides, and between a side and the field. */
   between: number;
 }
 
-/** The width a layout needs. */
-export function need(l: Layout, w: Widths): number {
-  const left = [w.pill * +l.pill, w.host + (l.user ? w.user : 0), l.path === 'none' ? 0 : w.path[l.path], l.cmd === 'none' ? 0 : w.cmd[l.cmd]].filter(
-    (x) => x > 0,
-  );
-  const right = w.chips[l.chips];
-  const leftW = left.reduce((a, b) => a + b, 0) + Math.max(0, left.length - 1) * w.gap;
-  return leftW + (right > 0 && leftW > 0 ? w.between : 0) + right;
+/** The bar itself: its width, and what each end takes (the window's buttons; the actions, without
+ *  the magnifier, whose room is apart because it is there only when the field is not). */
+export interface BarRoom {
+  width: number;
+  left: number;
+  right: number;
+  magnifier: number;
 }
 
-/**
- * The first step that fits. Going back to a longer step needs `slack` to spare, so a clock that
- * grows a digit or a pixel of rounding cannot make the bar flicker between two steps.
- */
-export function pickStep(w: Widths, avail: number, current: number, slack = 12): number {
-  for (let i = 0; i < LADDER.length; i++) {
-    if (need(LADDER[i], w) + (i < current ? slack : 0) <= avail) return i;
+const leftNeed = (l: BarLayout, w: BarWidths) =>
+  w.host + (l.user ? w.user : 0) + (l.pill && w.pill > 0 ? w.pill + (w.host > 0 ? w.gap : 0) : 0);
+
+/** Whether a layout fits, coming from `from`: the sides that get longer need SLACK to spare. */
+export function barFits(l: BarLayout, w: BarWidths, room: BarRoom, from: BarLayout): boolean {
+  const wider = l.field > from.field;
+  const order = { merged: 0, compact: 1, full: 2 };
+  const longerLeft = (l.user && !from.user) || (l.pill && !from.pill);
+  const longerRight = order[l.chips] > order[from.chips];
+  const left = leftNeed(l, w);
+  const right = w.chips[l.chips];
+  if (l.field === 0) {
+    const need = left + (left > 0 && right > 0 ? w.between : 0) + right;
+    return need + (longerLeft || longerRight ? SLACK : 0) <= room.width - room.left - room.right - room.magnifier;
   }
-  return LADDER.length - 1;
+  // The field is in the middle of the window, whatever the ends take.
+  const half = (room.width - l.field) / 2 - w.between;
+  return left + (wider || longerLeft ? SLACK : 0) <= half - room.left && right + (wider || longerRight ? SLACK : 0) <= half - room.right;
+}
+
+/** The first step that fits, the last when none does. */
+export function pickBar(w: BarWidths, room: BarRoom, current: number): number {
+  const i = BAR_LADDER.findIndex((l) => barFits(l, w, room, BAR_LADDER[current]));
+  return i < 0 ? BAR_LADDER.length - 1 : i;
+}
+
+/** What the status bar shows of the session. The log's path takes what is left. */
+export interface StatusLayout {
+  path: 'full' | 'middle' | 'last';
+  cmd: 'full' | 'time' | 'none';
+  route: boolean;
+}
+
+/** First the log's path (it shrinks down to `log` below before any step), then the route, the
+ *  folder's middle, the command's words, the folder down to its name, the command. */
+export const STATUS_LADDER: readonly StatusLayout[] = [
+  { path: 'full', cmd: 'full', route: true },
+  { path: 'full', cmd: 'full', route: false },
+  { path: 'middle', cmd: 'full', route: false },
+  { path: 'middle', cmd: 'time', route: false },
+  { path: 'last', cmd: 'time', route: false },
+  { path: 'last', cmd: 'none', route: false },
+];
+
+export interface StatusWidths {
+  /** `● connected`, or why the session ended. */
+  state: number;
+  path: { full: number; middle: number; last: number };
+  cmd: { full: number; time: number };
+  route: number;
+  /** The least the log's path is worth showing at. */
+  log: number;
+  size: number;
+  gap: number;
+}
+
+/** The width a step of the status bar needs. */
+export function statusNeed(l: StatusLayout, w: StatusWidths): number {
+  const parts = [w.state, w.path[l.path], l.cmd === 'none' ? 0 : w.cmd[l.cmd], l.route ? w.route : 0, w.log, w.size].filter((x) => x > 0);
+  return parts.reduce((a, b) => a + b, 0) + Math.max(0, parts.length - 1) * w.gap;
+}
+
+/** The first step that fits, the last when none does; back to a longer one needs SLACK. */
+export function pickStatus(w: StatusWidths, avail: number, current: number): number {
+  const i = STATUS_LADDER.findIndex((l, i) => statusNeed(l, w) + (i < current ? SLACK : 0) <= avail);
+  return i < 0 ? STATUS_LADDER.length - 1 : i;
+}
+
+/** How the session stands, in the status bar: the host is at the top left, so it is named only
+ *  where the text says why the session ended. */
+export function stateText(who: string, label: string, endText: string | null | undefined): string {
+  return endText ? `${who}: ${endText}` : label;
 }

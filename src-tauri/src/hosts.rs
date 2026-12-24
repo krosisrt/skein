@@ -370,7 +370,7 @@ pub struct HostList {
     files: Vec<PathBuf>,
     warnings: Vec<String>,
     /// The headings' `#: group` lines (DESIGN §4a).
-    group_meta: Vec<skein::sshconfig::GroupMeta>,
+    group_meta: Vec<settings::FolderLook>,
     /// Every folder, in the list's order: the config's headings, then those made in Skein; empty
     /// ones too (SKEIN-62).
     folders: Vec<String>,
@@ -501,12 +501,13 @@ pub fn hosts_list(state: State<'_, Hosts>) -> HostList {
     }
     let pinned = settings.app.pinned.clone();
     let list = folders.all(config.hosts.iter().filter_map(|h| h.group.as_deref()));
-    // A renamed heading keeps its icon and colour.
-    let group_meta = config
+    // A renamed heading keeps its icon and colour; hosts.toml's come first (Folder Settings).
+    let headings = config
         .group_meta
         .into_iter()
         .filter_map(|g| folders.of_heading(Some(&g.name)).map(|name| skein::sshconfig::GroupMeta { name, ..g }))
         .collect();
+    let group_meta = settings.folder_looks(headings);
     HostList {
         hosts,
         patterns: config.patterns,
@@ -628,8 +629,8 @@ pub fn host_setting_set(
     Ok(())
 }
 
-/// Sets one setting for a group (`[group.name]`; `value: null` removes it). Host settings uses it
-/// for the group's terminal tint (theme-kit TK5).
+/// Sets one setting for a group (`[group.name]`; `value: null` removes it): Folder Settings,
+/// and the group's tint and warning in Host settings.
 #[tauri::command]
 pub fn group_setting_set(
     state: State<'_, Hosts>,

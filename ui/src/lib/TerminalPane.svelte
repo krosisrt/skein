@@ -272,13 +272,13 @@
   let tintAmount: unknown = undefined;
   let tabColour: string | null = null;
 
-  /** The tint's colour: the host's tab colour, else its config group's `#: group color=`. */
+  /** The tint's colour: the host's tab colour, else its folder's (Folder Settings, or the heading's line). */
   function tintColour(): string | null {
     if (tabColour) return tabColour;
     if (tab.kind !== 'ssh') return null;
     const alias = settingsAlias();
     const group = hosts.list.hosts.find((h) => h.alias === alias)?.group;
-    return (group && hosts.list.groupMeta.find((g) => g.name === group)?.color) || null;
+    return hosts.folder(group)?.color || null;
   }
 
   /** Colours for the interface shown, font and size; again when the interface changes. */
@@ -308,7 +308,12 @@
     void ui.opacity; // the window opacity, which the terminal follows unless it has its own
     void customSchemes.byId; // the user's own schemes (TK5): read, saved, imported, deleted
     void hosts.list; // the group colours a tint leans to
-    untrack(paintColours);
+    untrack(() => {
+      paintColours();
+      // The list can come after the settings: the title bar's warning follows the colour too.
+      const colour = tab.warn ? tintColour() : null;
+      if (tab.warn && tab.warn.colour !== colour) tab.warn = { ...tab.warn, colour };
+    });
   });
 
   /** The settings key: the alias for ssh tabs (its host part), "local" for local shells, a

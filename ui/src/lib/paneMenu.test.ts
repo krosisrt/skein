@@ -21,4 +21,10 @@ describe('the right-click menu', () => {
     expect(placeMenu({ x: 790, y: 590 }, menu, win)).toEqual({ x: 596, y: 436 });
     expect(placeMenu({ x: 0, y: 0 }, menu, { w: 100, h: 100 })).toEqual({ x: 4, y: 4 });
   });
+  it('opens above the point from the status bar', () => {
+    const menu = { w: 200, h: 160 };
+    const win = { w: 800, h: 600 };
+    expect(placeMenu({ x: 100, y: 570, up: true }, menu, win)).toEqual({ x: 100, y: 410 });
+    expect(placeMenu({ x: 100, y: 120, up: true }, menu, win)).toEqual({ x: 100, y: 4 });
+  });
 });

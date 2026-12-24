@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CommandWatch, duration, echoTarget, noticeConfig, noticeText, showsEcho } from './notices';
+import { CommandWatch, DEFAULT_PROMPT, duration, echoTarget, noticeConfig, noticeText, showsEcho } from './notices';
 
 const cfg = { afterMs: 15_000, quietMs: 0, prompt: null };
 
@@ -100,6 +100,30 @@ describe('notices: when a command ends', () => {
     expect(w.tick(60_000, '~ ❯ ', false)).toBeNull();
     w.enter(61_000, '~ ❯ make', false);
     expect(w.current).toEqual({ command: '~ ❯ make', since: 61_000 });
+  });
+
+  it('knows the usual prompts, at home and in a folder', () => {
+    for (const p of ['user@web1:~$ ', '[root@db ~]# ', 'web1% ', '~ ❯ ', '➜ ', '~ ', 'user@web1 ~ ',
+      '➜  ~ ', '➜  src ', '➜  src git:(main) ', '➜  src git:(main) ✗ ', '(venv) ➜  src ']) {
+      expect(DEFAULT_PROMPT.test(p), p).toBe(true);
+    }
+  });
+
+  it('takes no output, and no typed command, for a prompt', () => {
+    for (const l of ['', 'saving main.c~', 'cp notes.txt notes.txt~', 'cd ~/src', '  ➜  Local:   http://localhost:5173/',
+      '➜  src make', '➜  src git:(main) ✗ make test', 'user@web1 ~ make']) {
+      expect(DEFAULT_PROMPT.test(l), l).toBe(false);
+    }
+  });
+
+  it("a command ends at oh-my-zsh's prompt, not at its own line before the echo", () => {
+    const w = new CommandWatch(cfg);
+    w.output(0);
+    w.enter(5_000, '➜  src make', false);
+    expect(w.tick(6_000, '➜  src make', false)).toBeNull();
+    expect(w.isRunning).toBe(true);
+    w.output(30_000);
+    expect(w.tick(31_000, '➜  src ', false)).toMatchObject({ kind: 'done', ranMs: 26_000 });
   });
 
   it('reads the settings safely', () => {

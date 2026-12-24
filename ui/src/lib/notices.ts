@@ -35,8 +35,13 @@ export interface NoticeConfig {
   prompt: RegExp | null;
 }
 
-/** `$ `, `# `, `% `, `> `, `❯ ` at the end of the line, as most prompts end. */
-export const DEFAULT_PROMPT = /[$#%>❯]\s*$/;
+/**
+ * How most prompts end: `$ `, `# `, `% `, `> `, `❯ `, `➜ ` at the end of the line; a `~` standing
+ * alone there (`user@web1 ~ `, not `main.c~`); or oh-my-zsh's default theme, which ends with the
+ * folder (`➜  src `, `➜  src git:(main) ✗ `). That one is matched whole: `➜  src make` is a command
+ * whose Enter has not been echoed yet, not a prompt.
+ */
+export const DEFAULT_PROMPT = /[$#%>❯➜]\s*$|(?:^|\s)~\s*$|^\s*(?:\(\S+\)\s+)?➜\s{2,}\S+(?:\s+git:\(\S*\)(?:\s+✗)?)?\s*$/;
 /** Output must have stopped this long before a prompt line counts. */
 export const SETTLE_MS = 500;
 

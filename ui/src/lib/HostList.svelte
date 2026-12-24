@@ -226,7 +226,7 @@
       return {};
     }
   }
-  const meta = (name: string) => hosts.list.groupMeta.find((g) => g.name === name);
+  const meta = (name: string) => hosts.folder(name);
   const isCollapsed = (name: string) => choices[name] ?? meta(name)?.collapsed ?? false;
   /** Folds (`shut`) or opens the groups `names`, remembered as a click on each would be. */
   function setShut(names: string[], shut: boolean) {
@@ -370,7 +370,7 @@
           title={g.name}
         >
           <span class="tk-chev" class:tk-open={!shut}>›</span>
-          {#if gm?.icon}<span class="gicon"><LucideIcon name={gm.icon} size={12} color={gm.color ?? 'currentColor'} /></span>{/if}
+          {#if gm?.icon || gm?.color}<span class="gicon"><LucideIcon name={gm.icon ?? 'folder'} size={12} color={gm.color ?? 'currentColor'} /></span>{/if}
           <span class="gname">{g.name}</span>
           {#if shut}<span class="tk-badge" transition:fadeMotion>{g.hosts.length}</span>{/if}
         </button>

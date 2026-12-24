@@ -11,13 +11,13 @@
     rule?: boolean;
     run: () => void;
   }
-  let { x, y, items, onclose }: { x: number; y: number; items: Item[]; onclose: (refocus: boolean) => void } = $props();
+  let { x, y, up = false, items, onclose }: { x: number; y: number; /** Opens above the point: from the status bar. */ up?: boolean; items: Item[]; onclose: (refocus: boolean) => void } = $props();
 
   let menu: HTMLDivElement;
   let pos = $state({ x: 0, y: 0 });
 
   onMount(() => {
-    pos = placeMenu({ x, y }, { w: menu.offsetWidth, h: menu.offsetHeight }, { w: innerWidth, h: innerHeight });
+    pos = placeMenu({ x, y, up }, { w: menu.offsetWidth, h: menu.offsetHeight }, { w: innerWidth, h: innerHeight });
     menu.focus();
     // A right-click reaches the window while another app is in front, and the menu opens there;
     // the first click on an item would then only bring the window forward. Bring it now

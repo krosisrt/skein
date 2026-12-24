@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
    * The ⌘K palette (DESIGN §2a): finds hosts (by name, address, group or alias), connects to
-   * whatever is typed (`user@host:port`), and runs commands. Opens over the bar from the 🔍 icon.
+   * whatever is typed (`user@host:port`), and runs commands. Opens centred over the bar,
+   * from the field at rest there or the magnifier (SKEIN-65), and moves nothing under it.
    */
   import { tick } from 'svelte';
   import { fadeMotion } from '@krosis/theme-kit/svelte';
@@ -94,6 +95,12 @@
     error = '';
   });
 
+  /** Each opening starts empty, with the focus. Also when it opens again while it still fades out:
+   *  Svelte then keeps this component, and what was typed (a password by mistake) with it. */
+  function onOpen() {
+    query = '';
+    void tick().then(() => input?.focus());
+  }
   $effect(() => {
     void tick().then(() => input?.focus());
   });
@@ -152,7 +159,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="palette tk-popover" onfocusout={onFocusOut} transition:fadeMotion|global>
+<div class="palette tk-popover" onfocusout={onFocusOut} onintrostart={onOpen} transition:fadeMotion|global>
   <div class="field" class:error={!!error}>
     <Icon name="search" size={14} />
     <input
@@ -217,7 +224,8 @@
   .palette {
     position: absolute;
     top: 0;
-    right: 0;
+    left: 50%;
+    transform: translateX(-50%);
     z-index: 6;
     width: min(460px, 70vw);
     /* theme-kit's .tk-popover draws it (STYLE.md, Dialogs and popovers); the field runs edge to edge. */

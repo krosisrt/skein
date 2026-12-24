@@ -11,7 +11,7 @@
   import IconPicker from './IconPicker.svelte';
   import { MORE_COLOURS, schemeGroups } from '@krosis/theme-kit';
   import { ColourSwatch } from '@krosis/theme-kit/svelte';
-  import { describeTerminal } from './theme';
+  import { describeTerminal, TINTS } from './theme';
   import { customList } from './customSchemes.svelte';
 
   import { agoText, envText, ftpUrl, hosts, ownerText, runsHere, runsText, stateText, type FtpParams, type LocalParams } from './hosts.svelte';
@@ -24,6 +24,7 @@
     onedit,
     onhost,
     onreview,
+    onfolder,
   }: {
     host: Host;
     onclose: () => void;
@@ -33,6 +34,8 @@
     onreview?: () => void;
     /** A jump host on the route that is in the list: its own panel (SKEIN-26). */
     onhost?: (h: Host) => void;
+    /** The host's folder: its own panel. */
+    onfolder?: (name: string) => void;
   } = $props();
 
   // OSC 133 for the remote's shell (SKEIN-27; owner 2026-12-13: Skein offers the lines, the user
@@ -164,21 +167,15 @@
 
   // ----- The group's tint (theme-kit TK5): `[group.name] terminal_tint`, for every host in it -----
 
-  const TINTS = [
-    { value: '', label: 'Off' },
-    { value: '0.04', label: 'Light (4 %)' },
-    { value: '0.08', label: 'Medium (8 %)' },
-    { value: '0.14', label: 'Strong (14 %)' },
-  ];
   /** The tint this host gets now, as a string for the menu; "" for none. */
   const tintNow = $derived.by(() => {
     const v = Number(get('terminal_tint')?.value);
     return Number.isFinite(v) && v > 0 ? String(v) : '';
   });
-  /** The colour it leans to: the tab colour, else the heading's `#: group color=`. */
+  /** The colour it leans to: the tab colour, else the folder's. */
   const tintColour = $derived(
     (get('tab_color')?.value as string | undefined) ??
-      hosts.list.groupMeta.find((g) => g.name === host.group)?.color ??
+      hosts.folder(host.group)?.color ??
       null,
   );
   async function setGroupTint(v: string) {
@@ -499,7 +496,7 @@
             Every session of “{host.group}” leans towards <span class="swatch" style:background={tintColour}></span> the
             group's colour.
           {:else}
-            “{host.group}” has no colour to lean towards: give the group one first.
+            “{host.group}” has no colour to lean towards: give it one in Folder Settings.
           {/if}
         </span>
       </label>
@@ -507,6 +504,9 @@
         <input type="checkbox" checked={groupWarns} onchange={(e) => setGroupWarn(e.currentTarget.checked)} />
         <span>Warn in the title bar: “{host.group}” colours it and shows its name</span>
       </label>
+      {#if onfolder}
+        <button class="link folder-link" onclick={() => host.group && onfolder(host.group)}>Folder Settings for “{host.group}”…</button>
+      {/if}
     {/if}
     <label>
       <span>Font size</span>
@@ -787,6 +787,11 @@
   }
   .muted {
     color: var(--text-tertiary);
+  }
+  .folder-link {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-top: 0;
   }
   .tint-note {
     font-size: 11px;

@@ -1,10 +1,11 @@
 <script lang="ts">
   /**
-   * The title bar's middle (SKEIN-44, docs/mockups/TitleBar.html): where you are (user@host with
-   * a light for the connection, then the folder), what runs there and for how long, and at the
-   * right what needs you elsewhere in the window. When the bar is too narrow it is trimmed one
-   * step at a time (titleBar.ts LADDER), by the widths of its pieces drawn off screen, so the
-   * bar never flickers while the window is resized.
+   * The title bar's two sides (SKEIN-44; SKEIN-65, docs/search-field/PLAN.md): at the left the
+   * warn label and the host (a light for the connection, user@host), at the right what needs you
+   * elsewhere in the window. Between them, in the middle of the window, the search field: this
+   * file says how wide it may be (`field`), because it knows what the sides need. When the bar is
+   * narrow it is trimmed one step at a time (titleBar.ts BAR_LADDER), by the widths of its pieces
+   * drawn off screen, so it never flickers. The folder and the running command are in StatusBar.
    *
    * The chips are theme-kit's (BarChips, 0.8.6; STYLE.md "Top bar"), shared with Kairo; this file
    * says what they are and picks their form by the ladder. The warn label and the bar's tint are
@@ -17,18 +18,16 @@
   import type { Tab } from './tabs.svelte';
   import type { TunnelInfo } from './tunnels.svelte';
   import {
-    LADDER,
+    BAR_LADDER,
     counts,
-    elapsed,
-    pathForms,
-    pickStep,
+    pickBar,
     readableOn,
-    tildePath,
     whoOf,
     type BarMenu,
-    type Layout,
+    type BarRoom,
+    type BarWidths,
+    type FieldWidth,
     type TitleMode,
-    type Widths,
   } from './titleBar';
 
   let {
@@ -37,8 +36,8 @@
     tunnels,
     update = null,
     mode,
+    field = $bindable(),
     onmenu,
-    onfiles,
   }: {
     tab: Tab | null;
     all: Tab[];
@@ -46,38 +45,25 @@
     /** A new version the daily check found (SKEIN-57), until it is installed or put off. */
     update?: string | null;
     mode: TitleMode;
+    /** The search field's width at rest; 0: the magnifier among the actions instead. */
+    field: FieldWidth;
     /** A piece was clicked: its menu opens under it. */
     onmenu: (kind: BarMenu, at: { x: number; y: number }) => void;
-    /** The folder was clicked: the Files panel. */
-    onfiles: () => void;
   } = $props();
 
   /** The gaps the CSS below draws: between pieces on the left, between the chips, and at least
-   *  this between the two sides. */
+   *  this between the two sides, and beside the field. */
   const GAP = 8;
-  const BETWEEN = 16;
+  const BETWEEN = 12;
+  /** The magnifier's button and its gap (theme-kit's .tk-icon-btn in .tk-bar-actions). */
+  const MAGNIFIER = 30;
 
   // ----- What it shows -----
-
-  /** The clock for the running command's time: it ticks only while a command runs. */
-  let now = $state(Date.now());
-  $effect(() => {
-    if (!tab?.running) return;
-    now = Date.now();
-    const id = setInterval(() => (now = Date.now()), 1000);
-    return () => clearInterval(id);
-  });
 
   const session = $derived(mode === 'full' || mode === 'session');
   const windowWide = $derived(mode === 'full' || mode === 'window');
 
   const who = $derived(tab ? (tab.kind === 'ssh' && tab.target ? whoOf(tab.target, tab.user ?? '') : { user: '', host: tab.title }) : null);
-  const fullPath = $derived(tab?.remoteCwd ? tildePath(tab.remoteCwd, who?.user || tab.user || '') : null);
-  const path = $derived(fullPath ? pathForms(fullPath) : null);
-  /** A command shows once it has run 2 s: an `ls` does not flash in the bar. */
-  const cmd = $derived(
-    tab?.running && now - tab.running.since >= 2000 ? { text: tab.running.command, time: elapsed(now - tab.running.since) } : null,
-  );
   const light = $derived(
     tab?.state === 'running' ? 'up' : tab?.state === 'starting' ? 'starting' : tab?.state === 'disconnected' || tab?.state === 'failed' ? 'down' : 'off',
   );
@@ -128,43 +114,59 @@
    *  is the only one (SKEIN-57). */
   const shown = $derived(windowWide ? chips : updateChip && mode === 'session' ? [updateChip] : []);
   const right = $derived(shown.length > 0);
-  /** Nothing of the session to show (no tab), or the window's side has nothing to say. */
+  /** The name alone, at the left: no tab, or the window's side has nothing to say. */
   const nameOnly = $derived(mode === 'name' || !tab || (mode === 'window' && !right));
 
   // ----- Trimming -----
 
-  let avail = $state(0);
+  let el: HTMLElement | undefined = $state();
   let measureEl: HTMLElement | undefined = $state();
-  let widths = $state<Widths | null>(null);
+  let widths = $state<BarWidths | null>(null);
+  let room = $state<BarRoom | null>(null);
   let step = $state(0);
-  const L = $derived(LADDER[step]);
+  const L = $derived(BAR_LADDER[step]);
   /** The chips' three forms as BarChips measured them. */
   let chipW = $state<BarChipsWidths>({ full: 0, compact: 0, merged: 0 });
 
+  /** The bar and what its two ends take, read together: the magnifier's room is taken out as it
+   *  is on screen at that moment, so its coming and going does not change the answer. */
+  $effect(() => {
+    const bar = el?.closest('.tk-topbar');
+    if (!el || !bar) return;
+    const middle = el;
+    const read = () => {
+      const b = bar.getBoundingClientRect();
+      const m = middle.getBoundingClientRect();
+      const shown = bar.querySelector('.magnifier') ? MAGNIFIER : 0;
+      room = { width: b.width, left: m.left - b.left, right: b.right - m.right - shown, magnifier: MAGNIFIER };
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(bar);
+    ro.observe(middle);
+    return () => ro.disconnect();
+  });
   /** The pieces, measured again whenever one of them changes. */
   $effect(() => {
-    void [who?.user, who?.host, path?.join('\n'), cmd?.text, cmd?.time, warn?.label, mode, light];
+    void [who?.user, who?.host, warn?.label, tab?.title, mode, light];
     if (!measureEl) return;
-    const el = measureEl;
-    const m = (k: string) => (el.querySelector(`[data-m="${k}"]`) as HTMLElement | null)?.getBoundingClientRect().width ?? 0;
-    const host = session ? m('host') : 0;
+    const from = measureEl;
+    const m = (k: string) => (from.querySelector(`[data-m="${k}"]`) as HTMLElement | null)?.getBoundingClientRect().width ?? 0;
+    const host = nameOnly ? m('name') : m('host');
     widths = {
-      pill: session ? m('pill') : 0,
+      pill: m('pill'),
       host,
-      user: session ? Math.max(0, m('hostUser') - host) : 0,
-      path: session ? { full: m('pathFull'), middle: m('pathMiddle'), last: m('pathLast') } : { full: 0, middle: 0, last: 0 },
-      cmd: session ? { full: m('cmdFull'), time: m('cmdTime') } : { full: 0, time: 0 },
-      chips: right ? { ...chipW } : { full: 0, compact: 0, merged: 0 },
+      user: nameOnly ? 0 : Math.max(0, m('hostUser') - host),
+      chips: right && !nameOnly ? { ...chipW } : { full: 0, compact: 0, merged: 0 },
       gap: GAP,
       between: BETWEEN,
     };
   });
   $effect(() => {
-    const w = widths;
-    const a = avail;
-    if (!w || a <= 0) return;
-    const s = pickStep(w, a, untrack(() => step));
+    if (!widths || !room || room.width <= 0) return;
+    const s = pickBar(widths, room, untrack(() => step));
     if (s !== untrack(() => step)) step = s;
+    field = BAR_LADDER[s].field;
   });
 
   function open(kind: BarMenu, e: MouseEvent) {
@@ -174,11 +176,6 @@
   /** A chip was clicked: its own menu, or every kind's for the merged chip. */
   function openChips(kinds: string[], at: { x: number; y: number }) {
     onmenu(kinds.length === 1 ? (kinds[0] as BarMenu) : 'problems', at);
-  }
-  /** The folder as a step of the ladder shows it. */
-  function folderText(form: Layout['path']): string {
-    if (!path) return '';
-    return form === 'full' ? path[0] : form === 'middle' ? path[1] : path[2];
   }
 </script>
 
@@ -195,24 +192,9 @@
   </button>
 {/snippet}
 
-{#snippet pathPiece(text: string)}
-  <span class="path">
-    <span class="sep" aria-hidden="true">›</span>
-    <button class="folder" title="{fullPath}: {tab?.kind === 'local' ? 'show the folder' : 'show in Files'}" onclick={onfiles}>{text}</button>
-  </span>
-{/snippet}
-
-{#snippet cmdPiece(withText: boolean)}
-  <button class="tk-bar-chip cmd" title="{cmd?.text || 'A command'}: running {cmd?.time}" onclick={(e) => open('command', e)}>
-    <span class="spin" aria-hidden="true"></span>
-    {#if withText && cmd?.text}<span class="cmd-text">{cmd.text}</span><span class="dim">·</span>{/if}
-    <span>{cmd?.time}</span>
-  </button>
-{/snippet}
-
 {#snippet chipIcon(ch: BarChip)}<Icon name={ch.icon as ChipIcon} size={11} />{/snippet}
 
-<div class="title-status" class:centre={nameOnly || !session} bind:clientWidth={avail}>
+<div class="title-status" bind:this={el}>
   {#if nameOnly}
     <span class="name">{tab?.title ?? 'Skein'}</span>
   {:else}
@@ -220,8 +202,6 @@
       <div class="left">
         {#if warn && L.pill}<span class="pill" style:background={warn.colour ?? 'var(--danger)'} style:color={readableOn(warn.colour)}>{warn.label}</span>{/if}
         {@render hostPiece(L.user)}
-        {#if path && L.path !== 'none'}{@render pathPiece(folderText(L.path))}{/if}
-        {#if cmd && L.cmd !== 'none'}{@render cmdPiece(L.cmd === 'full')}{/if}
       </div>
     {/if}
     {#if right}
@@ -229,25 +209,18 @@
         <BarChips chips={shown} icon={chipIcon} form={L.chips} onopen={openChips} onmeasure={(w) => (chipW = w)} />
       </div>
     {/if}
-
-    <!-- Every form of every piece, drawn where nobody sees it, to measure. -->
-    <div class="measure" aria-hidden="true" inert bind:this={measureEl}>
-      {#if session}
-        {#if warn}<span class="m pill" data-m="pill">{warn.label}</span>{/if}
-        <span class="m" data-m="host">{@render hostPiece(false)}</span>
-        <span class="m" data-m="hostUser">{@render hostPiece(true)}</span>
-        {#if path}
-          <span class="m" data-m="pathFull">{@render pathPiece(path[0])}</span>
-          <span class="m" data-m="pathMiddle">{@render pathPiece(path[1])}</span>
-          <span class="m" data-m="pathLast">{@render pathPiece(path[2])}</span>
-        {/if}
-        {#if cmd}
-          <span class="m" data-m="cmdFull">{@render cmdPiece(true)}</span>
-          <span class="m" data-m="cmdTime">{@render cmdPiece(false)}</span>
-        {/if}
-      {/if}
-    </div>
   {/if}
+
+  <!-- Every form of every piece, drawn where nobody sees it, to measure. -->
+  <div class="measure" aria-hidden="true" inert bind:this={measureEl}>
+    {#if nameOnly}
+      <span class="m" data-m="name">{tab?.title ?? 'Skein'}</span>
+    {:else if session}
+      {#if warn}<span class="m pill" data-m="pill">{warn.label}</span>{/if}
+      <span class="m" data-m="host">{@render hostPiece(false)}</span>
+      <span class="m" data-m="hostUser">{@render hostPiece(true)}</span>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -256,14 +229,11 @@
     display: flex;
     flex: 1 1 0;
     align-items: center;
-    gap: 16px; /* BETWEEN */
+    gap: 12px; /* BETWEEN */
     min-width: 0;
     height: 100%;
     overflow: hidden;
     font-size: 12px;
-  }
-  .title-status.centre {
-    justify-content: center;
   }
   .left {
     display: flex;
@@ -278,10 +248,7 @@
     align-items: center;
     margin-left: auto;
   }
-  .centre .right {
-    margin-left: 0;
-  }
-  /* The session's name alone, as the bar showed it before (mode "name", or nothing open). */
+  /* The session's name alone (mode "name", or nothing open), where the host is otherwise. */
   .name {
     min-width: 0;
     overflow: hidden;
@@ -332,8 +299,7 @@
     font-weight: 500;
     white-space: nowrap;
   }
-  .who:hover,
-  .folder:hover {
+  .who:hover {
     background: var(--bg-item-hover);
   }
   .mark {
@@ -370,54 +336,6 @@
     font-weight: 400;
   }
 
-  .path {
-    display: inline-flex;
-    flex: 0 1 auto;
-    align-items: center;
-    gap: 2px;
-    min-width: 0;
-  }
-  .sep {
-    color: var(--text-tertiary);
-  }
-  .folder {
-    min-width: 0;
-    height: 22px;
-    padding: 0 4px;
-    overflow: hidden;
-    border-radius: var(--radius-sm, 4px);
-    color: var(--text-secondary);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* The running command: theme-kit's chip (.tk-bar-chip), in the accent at 20 %, and it gives
-     way first when the bar is narrow. */
-  .tk-bar-chip.cmd {
-    flex: 0 1 auto;
-    min-width: 0;
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
-    color: var(--text-primary);
-  }
-  .cmd-text {
-    min-width: 0;
-    max-width: 32ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .dim {
-    color: var(--text-tertiary);
-  }
-  .spin {
-    box-sizing: border-box;
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border: 1.5px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-  }
   .pill {
     flex: none;
     padding: 2px 7px;
@@ -429,18 +347,12 @@
     white-space: nowrap;
   }
 
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
   @keyframes pulse {
     to {
       opacity: 0.35;
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .spin,
     .light.starting {
       animation: none;
     }

@@ -175,13 +175,13 @@
         onchange={(e) => void set('notice_quiet_s', secs(e.currentTarget.value))}
       />
     </SettingRow>
-    <SettingRow label="Prompt" for="g-prompt" wide hint="How a prompt ends, for shells that do not report their commands (a regular expression); empty: $ # % > ❯ at the end of the line.">
+    <SettingRow label="Prompt" for="g-prompt" wide hint="How a prompt ends, for shells that do not report their commands (a regular expression); empty: $ # % > ❯ ➜ or a lone ~ at the end of the line, and oh-my-zsh’s default prompt.">
       <input
         id="g-prompt"
         class="mono"
         type="text"
         spellcheck="false"
-        placeholder={'[$#%>❯]\\s*$'}
+        placeholder={'for example [$#%>❯]\\s*$'}
         value={typeof values.prompt === 'string' ? values.prompt : ''}
         onchange={(e) => void set('prompt', e.currentTarget.value.trim() || null)}
       />

@@ -423,19 +423,19 @@
               {/if}
             </p>
           </section>
-          <!-- SKEIN-44: what the title bar's middle shows (`[app] title_bar`). -->
+          <!-- SKEIN-44: what the title bar shows beside the search field (`[app] title_bar`). -->
           <section>
             <h3>Title bar</h3>
             <label class="field" for="title-bar">Shows</label>
             <select id="title-bar" value={ui.titleBar} onchange={(e) => void setTitleBar(e.currentTarget.value).catch((err) => (error = String(err)))}>
-              <option value="full">Where you are, what runs, what needs you</option>
-              <option value="session">Where you are and what runs</option>
+              <option value="full">The host and what needs you</option>
+              <option value="session">The host</option>
               <option value="window">What needs you in the window</option>
               <option value="name">The session's name</option>
             </select>
             <p class="hint">
-              Where you are: user@host and the shell's folder. What needs you: sessions that dropped, notices not seen
-              yet, tunnels that are down. When the window is narrow, the least useful parts go first.
+              What needs you: sessions that dropped, notices not seen yet, tunnels that are down. The search field shows
+              in every choice while there is room for it; the shell's folder and the running command are in the status bar.
             </p>
           </section>
         </div>

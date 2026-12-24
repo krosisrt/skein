@@ -10,13 +10,15 @@
   import { parse as parseWorkspace, serialize as serializeWorkspace, WORKSPACE_KEY, type SavedTab } from '$lib/workspace';
   import { LAYOUTS, layoutOf, restorePanes, serializePanes, type Hit, type LayoutName, type Rect, type Side } from '@krosis/theme-kit';
   import HostList from '$lib/HostList.svelte';
+  import FolderInfo from '$lib/FolderInfo.svelte';
   import HostInfo from '$lib/HostInfo.svelte';
   import Palette from '$lib/Palette.svelte';
   import { duration, noticeText, type Notice } from '$lib/notices';
+  import StatusBar from '$lib/StatusBar.svelte';
   import TitleStatus from '$lib/TitleStatus.svelte';
   import UpdateDialog from '$lib/UpdateDialog.svelte';
   import { updates } from '$lib/updates.svelte';
-  import { counts, sshCommand, whoOf, type BarMenu } from '$lib/titleBar';
+  import { counts, sshCommand, whoOf, type BarMenu, type FieldWidth } from '$lib/titleBar';
   import { fireText, type Fire } from '$lib/triggers';
   import FilesPanel from '$lib/FilesPanel.svelte';
   import FilesTab from '$lib/FilesTab.svelte';
@@ -39,11 +41,11 @@
   import { confirmAction, setAsker, type Question as DialogQuestion } from '$lib/dialog';
   import type { Command } from '$lib/palette';
   import { appMenu } from '$lib/appMenu';
-  import { hosts, NO_FOLDER, routeLine, runsHere, type FtpParams, type Host, type Kind } from '$lib/hosts.svelte';
+  import { hosts, NO_FOLDER, runsHere, type FtpParams, type Host, type Kind } from '$lib/hosts.svelte';
   import { paintInterface, setMode, ui, watchInterface } from '$lib/interface.svelte';
   import { watchCustomSchemes } from '$lib/customSchemes.svelte';
   import { layoutMove } from '$lib/motion.svelte';
-  import { AppMenu, beginDrag, drag as kitDrag, fadeMotion, heightMotion, Segmented, SplitButton, SplitView, TabRow, WindowButtons, type DragSource, type Verdict } from '@krosis/theme-kit/svelte';
+  import { AppMenu, beginDrag, drag as kitDrag, fadeMotion, heightMotion, Segmented, SplitButton, SearchField, SplitView, TabRow, WindowButtons, type DragSource, type Verdict } from '@krosis/theme-kit/svelte';
   import type { InterfaceMode } from '@krosis/theme-kit';
   import { listTabs, needsConfirm, withCwd, type ControlRun } from '$lib/control';
   import type { Macro } from '$lib/macros';
@@ -115,6 +117,15 @@
   // ---------------------------------------------------------------------------
   let hostsOpen = $state(stored('skein.hostsOpen', '1') === '1');
   let infoHost = $state<Host | null>(null);
+  /** The folder whose settings are open; it and a host's details take turns in one place. */
+  let infoFolder = $state<string | null>(null);
+  function openFolderInfo(name: string) {
+    infoHost = null;
+    infoFolder = name;
+  }
+  $effect(() => {
+    if (infoHost) infoFolder = null;
+  });
   /** The ssh config editor: `{ host: null }` adds a host. */
   let editing = $state<{ host: Host | null; kind?: Kind; folder?: string | null } | null>(null);
   /** The sync's review sheet (SKEIN-40). */
@@ -199,13 +210,14 @@
     return [
       here,
       make,
+      { label: 'Folder Settings…', rule: true, run: () => openFolderInfo(name) },
       {
         label: 'Rename Folder…',
-        rule: true,
         run: () =>
           void askFolder(`Rename “${name}”`, 'In Skein only: headings in ~/.ssh/config stay as they are.', 'Rename', name, async (to) => {
             const now = await invoke<string>('folder_rename', { name, to });
             hostList?.folderRenamed(name, now);
+            if (infoFolder === name) infoFolder = now;
           }),
       },
       {
@@ -213,7 +225,7 @@
         run: async () => {
           const [what, them] = count === 1 ? ['Its host moves', 'it'] : [`Its ${count} hosts move`, 'them'];
           if (count && (await ask({ title: `Delete the folder “${name}”?`, text: `${what} to “${NO_FOLDER}”. No host is deleted, and ~/.ssh/config stays as it is. The folder’s own settings (warning, look, macros) no longer apply to ${them}.`, input: false, ok: 'Delete Folder' })) === null) return;
-          await invoke('folder_delete', { name }).catch((e) => say(`Not deleted: ${e}`));
+          await invoke('folder_delete', { name }).then(() => infoFolder === name && (infoFolder = null), (e) => say(`Not deleted: ${e}`));
         },
       },
     ];
@@ -902,7 +914,7 @@
   }
 
   /** Something covers the terminals: a drop there would be blind. */
-  const covered = () => !!(login || question || pasteAsk || runSheet || editing || infoHost);
+  const covered = () => !!(login || question || pasteAsk || runSheet || editing || infoHost || infoFolder);
 
   /** A host from the list starts a drag (theme-kit's, as a tab's; Ctrl+click is the menu). */
   function dragHost(e: PointerEvent, h: Host | null) {
@@ -995,8 +1007,8 @@
     ]);
   }
   // A menu of the sidebar's own: a heading's, the space under the list's (SKEIN-36); the title
-  // bar's too (SKEIN-44).
-  let sideMenu = $state<{ items: MenuItem[]; x: number; y: number } | null>(null);
+  // bar's and the status bar's too (SKEIN-44; `up`: it opens above its point).
+  let sideMenu = $state<{ items: MenuItem[]; x: number; y: number; up?: boolean } | null>(null);
 
   // ----- The title bar (SKEIN-44): its pieces open menus -----
 
@@ -1095,7 +1107,7 @@
       }
     }
   }
-  function showBarMenu(kind: BarMenu, at: { x: number; y: number }) {
+  function showBarMenu(kind: BarMenu, at: { x: number; y: number; up?: boolean }) {
     // The update's chip opens the update dialog, not a menu (SKEIN-57, as Kairo's).
     if (kind === 'update') {
       updates.showOffered();
@@ -1103,7 +1115,7 @@
     }
     const open = () => {
       const items = barMenuItems(kind);
-      if (items.length) sideMenu = { items, x: at.x, y: at.y };
+      if (items.length) sideMenu = { items, ...at };
     };
     const t = tabs.current;
     const pane = t ? panes[t.key] : undefined;
@@ -1163,7 +1175,7 @@
       ...(local.mayOpen ? [{ label: 'Open', run: () => void invoke('local_open', { path }).catch((e) => say(`Not opened: ${e}`)) }] : []),
     ];
   }
-  /** The title bar's folder was clicked: the Files panel, or for a local tab Finder. */
+  /** The status bar's folder was clicked: the Files panel, or for a local tab Finder. */
   async function showFolder() {
     const t = tabs.current;
     if (t?.kind !== 'local') {
@@ -1234,9 +1246,11 @@
   let placed = $state(new Map<string, Rect>());
   let areaEl: HTMLElement | undefined = $state();
 
-  // ⌘K palette: the 🔍 icon, first in the toolbar, opens it over the bar (owner, 2026-11-20: a
-  // fixed box in the middle took too much room from the tabs).
+  // ⌘K palette: the field in the middle of the bar opens it, or the magnifier among the actions
+  // when the bar has no room for the field (SKEIN-65, docs/search-field/PLAN.md).
   let connectOpen = $state(false);
+  /** The field's width at rest, from TitleStatus; 0 is the magnifier. */
+  let field = $state<FieldWidth>(220);
 
   function openConnect() {
     connectOpen = true;
@@ -1650,7 +1664,7 @@
   async function onBarMouseDown(e: MouseEvent) {
     if (e.button !== 0) return;
     // Buttons, tabs and the connect box keep their own behaviour.
-    if ((e.target as HTMLElement).closest('button, input, [role="tab"], .tk-winbtns, .tk-menu')) return;
+    if ((e.target as HTMLElement).closest('button, input, [role="tab"], .palette, .tk-winbtns, .tk-menu')) return;
 
     const now = performance.now();
     const isDouble =
@@ -1777,8 +1791,8 @@
 <svelte:window onkeydowncapture={onWindowKey} />
 
 <div class="app">
-  <!-- The single top bar (DESIGN §2a): window-button space, host list, tabs, connect box, actions.
-       One mousedown handler on the bar; it skips buttons and tabs by a target check. -->
+  <!-- The single top bar (DESIGN §2a): window-button space, the host, the search field, chips, actions.
+       One mousedown handler on the bar; it skips buttons and the palette by a target check. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header
     class="top-bar tk-topbar"
@@ -1796,18 +1810,31 @@
       <AppMenu groups={menuGroups} keyboard="f10" allowkey={menuKeyFree} />
     {/if}
     <div class="bar-side bar-left">
-    <!-- The tabs are in each pane now (SKEIN-18). The bar's middle says where you are, what
-         runs there and what needs you (SKEIN-44); Appearance › Interface › Title bar. -->
+    <!-- The tabs are in each pane now (SKEIN-18). The bar says which host at the left and what
+         needs you at the right (SKEIN-44); Appearance › Interface › Title bar. -->
     <TitleStatus
       tab={tabs.current ?? null}
       all={tabs.tabs}
       tunnels={tunnels.list}
       update={updates.offered?.version ?? null}
       mode={ui.titleBar}
+      bind:field
       onmenu={showBarMenu}
-      onfiles={() => void showFolder()}
     />
     </div>
+    {#if field}
+      <SearchField
+        width={field}
+        text={field === 220 ? 'Connect or run…' : 'Connect…'}
+        shortcut="{mod}K"
+        label="Connect, run a macro…"
+        open={connectOpen}
+        onopen={openConnect}
+      />
+    {/if}
+    {#if connectOpen}
+      <Palette {commands} {mod} onhost={(h, side) => connectHost(h, side)} ondebug={(h) => askDebug(h.alias)} ontarget={connectTarget} onclose={closeConnect} />
+    {/if}
 
     <div class="bar-side bar-right">
     <div class="actions tk-bar-actions" aria-label="Actions">
@@ -1822,22 +1849,22 @@
       >
         <Icon name="sidebar" />
       </button>
-      <!-- Then connect (the palette from M2). Opens a box over the bar, leftwards. -->
-      <div class="connect-anchor">
+      <!-- Then the search, when the bar has no room for its field. The press keeps the palette's
+           focus, or the palette would close before the click and open again. -->
+      {#if !field}
         <button
-          class="tk-icon-btn"
+          class="tk-icon-btn magnifier"
           class:tk-on={connectOpen}
           aria-label="Connect, run a macro… ({mod}K)"
           title="Connect, run a macro… ({mod}K)"
+          aria-haspopup="dialog"
           aria-expanded={connectOpen}
+          onmousedown={(e) => e.preventDefault()}
           onclick={() => (connectOpen ? closeConnect() : openConnect())}
         >
           <Icon name="search" />
         </button>
-        {#if connectOpen}
-          <Palette {commands} {mod} onhost={(h, side) => connectHost(h, side)} ondebug={(h) => askDebug(h.alias)} ontarget={connectTarget} onclose={closeConnect} />
-        {/if}
-      </div>
+      {/if}
       {@render splitControls()}
       {#each actions as a (a.icon)}
         {@const title = a.key ? `${a.label} (${mod}${a.key})` : a.label}
@@ -2090,6 +2117,7 @@
         <PaneMenu
           x={sideMenu.x}
           y={sideMenu.y}
+          up={sideMenu.up}
           items={sideMenu.items}
           onclose={(refocus) => {
             sideMenu = null;
@@ -2288,39 +2316,29 @@
     {/if}
 
     {#if infoHost}
-      <HostInfo host={infoHost} onclose={() => (infoHost = null)} onconnect={(h) => connectHost(h)} onedit={(h) => (editing = { host: h })} onhost={(h) => (infoHost = h)} onreview={() => (reviewOpen = true)} />
+      <HostInfo host={infoHost} onclose={() => (infoHost = null)} onconnect={(h) => connectHost(h)} onedit={(h) => (editing = { host: h })} onhost={(h) => (infoHost = h)} onreview={() => (reviewOpen = true)} onfolder={openFolderInfo} />
+    {/if}
+    {#if infoFolder}
+      <FolderInfo name={infoFolder} onclose={() => (infoFolder = null)} />
     {/if}
   </main>
 
   {#if tabs.current}
     {@const t = tabs.current}
-    <footer class="status-bar">
-      {#if t.kind === 'files'}
-        <!-- A Files tab has no session to report (SKEIN-41): how it reaches the host. -->
-        <span class="st st-files">● {filesVia(t.target)} {t.target}: files{plainFtp(t.target) ? ', unencrypted' : ''}</span>
-      {:else if t.kind === 'replay'}
-        <!-- A replay (SKEIN-53): which session, recorded. -->
-        <span class="st st-files">▶ replay of {t.title}</span>
-      {:else}
-        <span class="st st-{t.state}">● {t.kind === 'ssh' ? `${hosts.find(t.target ?? '')?.kind === 'mosh' ? 'mosh' : 'ssh'} ${t.target}` : (t.target ?? 'local shell')}: {t.endText ?? stateLabel[t.state]}</span>
-      {/if}
-      {#if t.kind === 'ssh' && t.route?.length}
-        <!-- The way there (SKEIN-26; DESIGN §2a drew it): you → bastion-1 → prod-db-1. -->
-        <span class="route" title={routeLine(t.route, t.target ?? '')}>
-          {#each ['you', ...t.route, t.target ?? ''] as hop, i (i)}{#if i}<span class="arrow">{' → '}</span>{/if}{hop}{/each}
-        </span>
-      {/if}
-      {#if t.logFailed}
-        <span class="log not-logged" title="{t.logError} ({t.logPath})">log stopped: {t.logError}</span>
-      {:else if t.logPath}
-        <span class="log" title={t.logPath}><bdi>logged · {t.logPath}</bdi></span>
-      {:else if t.logError}
-        <span class="log not-logged" title={t.logError}>not logged: {t.logError}</span>
-      {:else}
-        <span class="log"></span>
-      {/if}
-      {#if t.kind === 'ssh' || t.kind === 'local'}<span class="size">{t.cols}×{t.rows}</span>{/if}
-    </footer>
+    <!-- A Files tab has no session to report (SKEIN-41): how it reaches the host. A replay
+         (SKEIN-53): which session, recorded. -->
+    <StatusBar
+      tab={t}
+      who={t.kind === 'ssh' ? `${hosts.find(t.target ?? '')?.kind === 'mosh' ? 'mosh' : 'ssh'} ${t.target}` : (t.target ?? 'local shell')}
+      label={stateLabel[t.state]}
+      filesText={t.kind === 'files'
+        ? `${filesVia(t.target)} ${t.target}: files${plainFtp(t.target) ? ', unencrypted' : ''}`
+        : t.kind === 'replay'
+          ? `▶ replay of ${t.title}`
+          : null}
+      onmenu={showBarMenu}
+      onfiles={() => void showFolder()}
+    />
   {/if}
   </div>
   {#if filesOpen}
@@ -2510,58 +2528,6 @@
   .empty p {
     margin: 0;
     line-height: 1.5;
-  }
-
-  /* A bar under the terminal: theme-kit's --bar-height, border included (STYLE.md, Bars). */
-  .status-bar {
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    height: var(--bar-height);
-    min-height: var(--bar-height);
-    padding: 0 12px;
-    background: var(--bg-toolbar);
-    border-top: 1px solid var(--border-divider);
-    font-size: 11px;
-    color: var(--text-tertiary);
-    white-space: nowrap;
-  }
-  .st-running,
-  .st-files {
-    color: var(--text-secondary);
-  }
-  /* The way there (SKEIN-26): the hops in the status text, the arrows dimmer. */
-  .route {
-    flex: none;
-    max-width: 40%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--text-secondary);
-  }
-  .route .arrow {
-    color: var(--text-tertiary);
-  }
-  .st-disconnected,
-  .st-failed {
-    color: var(--group-staging);
-  }
-  .log {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    /* Keep the file name visible: ellipsis at the start of a long path. */
-    direction: rtl;
-    text-align: left;
-  }
-  .not-logged {
-    direction: ltr;
-    color: var(--group-staging);
-  }
-  .size {
-    color: var(--text-tertiary);
-    font-variant-numeric: tabular-nums;
   }
 
   /* theme-kit draws the dialogs (.tk-backdrop, .tk-dialog-box, .tk-dialog-actions and
